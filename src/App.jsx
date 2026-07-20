@@ -713,6 +713,17 @@ export default function App() {
     return item.ids.every(id => !excludedIds.has(id))
   }
 
+  const top10Total = useMemo(
+    () => top10Items.reduce((sum, item) => sum + item.amount, 0),
+    [top10Items],
+  )
+
+  const top10SharePct = useMemo(() => {
+    if (totalSpendNet <= 0) return 0
+
+    return (top10Total / totalSpendNet) * 100
+  }, [top10Total, totalSpendNet])
+
   // 5. Monthly Aggregates for Chart
   const chartData = useMemo(() => {
     const data = MONTHS.map((name, index) => ({
@@ -1007,6 +1018,14 @@ export default function App() {
               <h3 className="text-lg font-bold text-slate-800">
                 Top 10 Expenditures
               </h3>
+              <span
+                className="text-sm font-semibold text-slate-500 tabular-nums"
+                title="Top 10 sum and share of timeframe total spend"
+              >
+                {formatCurrency(top10Total)}
+                <span className="text-slate-300 font-medium mx-1.5">·</span>
+                {top10SharePct.toFixed(1)}%
+              </span>
             </div>
             <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium shadow-sm">
               <button
