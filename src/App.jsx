@@ -40,6 +40,65 @@ const SECTION_EXPAND_MS = 640
 const SECTION_EXPAND_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const SECTION_EXPAND_INSET = 16
 const SECTION_EXPAND_RADIUS = 16
+const SETTINGS_STORAGE_KEY = 'parents-2025.settings'
+
+const DEFAULT_TABLE_SORT = { key: 'date', dir: 'desc' }
+const DEFAULT_SETTINGS = {
+	selectedMonth: 'ALL',
+	excludedIds: [],
+	activeTab: 'chart',
+	similarQuery: null,
+	top10Mode: 'absolute',
+	amountMin: 0,
+	amountMax: null,
+	selectedSource: 'ALL',
+	tableSort: {
+		transactions: { ...DEFAULT_TABLE_SORT },
+		excluded: { ...DEFAULT_TABLE_SORT },
+		similar: { ...DEFAULT_TABLE_SORT },
+	},
+}
+
+function loadSettings() {
+	try {
+		const raw = localStorage.getItem(SETTINGS_STORAGE_KEY)
+		if (!raw) return cloneDefaultSettings()
+
+		const parsed = JSON.parse(raw)
+
+		return {
+			...DEFAULT_SETTINGS,
+			...parsed,
+			tableSort: {
+				transactions: { ...DEFAULT_TABLE_SORT, ...(parsed.tableSort?.transactions || {}) },
+				excluded: { ...DEFAULT_TABLE_SORT, ...(parsed.tableSort?.excluded || {}) },
+				similar: { ...DEFAULT_TABLE_SORT, ...(parsed.tableSort?.similar || {}) },
+			},
+		}
+	} catch {
+		return cloneDefaultSettings()
+	}
+}
+
+function cloneDefaultSettings() {
+	return {
+		...DEFAULT_SETTINGS,
+		excludedIds: [],
+		tableSort: {
+			transactions: { ...DEFAULT_TABLE_SORT },
+			excluded: { ...DEFAULT_TABLE_SORT },
+			similar: { ...DEFAULT_TABLE_SORT },
+		},
+	}
+}
+
+function saveSettings(settings) {
+	try {
+		localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+	} catch {
+		// Ignore quota / private-mode write failures.
+	}
+}
 
 const TABLE_COLUMNS = [
 	{ key: 'date', label: 'Date', align: 'left' },
@@ -301,10 +360,18 @@ function InclusionCheckbox({ checked, onChange, title }) {
 	)
 }
 
-function TransactionsTable({ transactions, excludedIds, onToggle, onToggleAll, emptyMessage, dimExcluded = true, onDescriptionClick }) {
-	const [sortKey, setSortKey] = useState('date')
-	const [sortDir, setSortDir] = useState('desc')
-
+function TransactionsTable({
+	transactions,
+	excludedIds,
+	onToggle,
+	onToggleAll,
+	emptyMessage,
+	dimExcluded = true,
+	onDescriptionClick,
+	sortKey = 'date',
+	sortDir = 'desc',
+	onSortChange,
+}) {
 	const sortedTransactions = useMemo(() => {
 		return [...transactions].sort((a, b) => compareTransactions(a, b, sortKey, sortDir))
 	}, [transactions, sortKey, sortDir])
@@ -321,13 +388,14 @@ function TransactionsTable({ transactions, excludedIds, onToggle, onToggleAll, e
 	}, [includedTransactions])
 
 	function handleSort(key) {
+		if (!onSortChange) return
+
 		if (sortKey === key) {
-			setSortDir(prev => prev === 'asc' ? 'desc' : 'asc')
+			onSortChange(key, sortDir === 'asc' ? 'desc' : 'asc')
 			return
 		}
 
-		setSortKey(key)
-		setSortDir(key === 'amount' || key === 'date' ? 'desc' : 'asc')
+		onSortChange(key, key === 'amount' || key === 'date' ? 'desc' : 'asc')
 	}
 
 	function handleToggleAll() {
@@ -602,12 +670,15 @@ function buildUniqueTop10(transactions) {
 }
 
 export default function App() {
+  const savedSettings = useRef(loadSettings()).current
+
   // State
-  const [selectedMonth, setSelectedMonth] = useState('ALL') // 'ALL' or 0-11
-  const [excludedIds, setExcludedIds] = useState(new Set())
-  const [activeTab, setActiveTab] = useState('chart') // 'chart' | 'transactions' | 'excluded' | 'similar'
-  const [similarQuery, setSimilarQuery] = useState(null)
-  const [top10Mode, setTop10Mode] = useState('absolute') // 'absolute' | 'unique'
+  const [selectedMonth, setSelectedMonth] = useState(savedSettings.selectedMonth)
+  const [excludedIds, setExcludedIds] = useState(() => new Set(savedSettings.excludedIds))
+  const [activeTab, setActiveTab] = useState(savedSettings.activeTab)
+  const [similarQuery, setSimilarQuery] = useState(savedSettings.similarQuery)
+  const [top10Mode, setTop10Mode] = useState(savedSettings.top10Mode)
+  const [tableSort, setTableSort] = useState(savedSettings.tableSort)
   const [expandPhase, setExpandPhase] = useState('collapsed') // collapsed | animating-in | expanded | animating-out
   const [floatStyle, setFloatStyle] = useState(null)
   const sectionRef = useRef(null)
@@ -626,20 +697,68 @@ export default function App() {
     [consolidatedTransactions],
   )
 
-  const [amountMin, setAmountMin] = useState(0)
-  const [amountMax, setAmountMax] = useState(amountBounds.max)
-  const [selectedSource, setSelectedSource] = useState('ALL')
+  const [amountMin, setAmountMin] = useState(() => {
+    const saved = savedSettings.amountMin
+    if (typeof saved !== 'number') return 0
+    return Math.min(Math.max(saved, amountBounds.min), amountBounds.max)
+  })
+
+  const [amountMax, setAmountMax] = useState(() => {
+    const saved = savedSettings.amountMax
+    if (typeof saved !== 'number') return amountBounds.max
+    return Math.min(Math.max(saved, amountBounds.min), amountBounds.max)
+  })
+
+  const [selectedSource, setSelectedSource] = useState(savedSettings.selectedSource)
 
   function handleAmountRangeChange({ min, max }) {
     setAmountMin(min)
     setAmountMax(max)
   }
 
+  function handleTableSortChange(tableKey, key, dir) {
+    setTableSort(prev => ({
+      ...prev,
+      [tableKey]: { key, dir },
+    }))
+  }
+
+  useEffect(() => {
+    saveSettings({
+      selectedMonth,
+      excludedIds: [...excludedIds],
+      activeTab,
+      similarQuery,
+      top10Mode,
+      amountMin,
+      amountMax,
+      selectedSource,
+      tableSort,
+    })
+  }, [
+    selectedMonth,
+    excludedIds,
+    activeTab,
+    similarQuery,
+    top10Mode,
+    amountMin,
+    amountMax,
+    selectedSource,
+    tableSort,
+  ])
+
   const sourceOptions = useMemo(() => {
     const sources = new Set(consolidatedTransactions.map(tx => tx.source))
 
     return [...sources].sort((a, b) => a.localeCompare(b))
   }, [consolidatedTransactions])
+
+  useEffect(() => {
+    if (selectedSource === 'ALL') return
+    if (sourceOptions.includes(selectedSource)) return
+
+    setSelectedSource('ALL')
+  }, [selectedSource, sourceOptions])
 
   const sectionFilter = { amountMin, amountMax, selectedSource }
 
@@ -1314,6 +1433,9 @@ export default function App() {
                 dimExcluded={true}
                 onDescriptionClick={searchSimilarDescriptions}
                 emptyMessage="No transactions found for this timeframe."
+                sortKey={tableSort.transactions.key}
+                sortDir={tableSort.transactions.dir}
+                onSortChange={(key, dir) => handleTableSortChange('transactions', key, dir)}
               />
             </div>
 
@@ -1326,6 +1448,9 @@ export default function App() {
                 dimExcluded={false}
                 onDescriptionClick={searchSimilarDescriptions}
                 emptyMessage="No excluded transactions yet. Uncheck a row to exclude it from metrics."
+                sortKey={tableSort.excluded.key}
+                sortDir={tableSort.excluded.dir}
+                onSortChange={(key, dir) => handleTableSortChange('excluded', key, dir)}
               />
             </div>
 
@@ -1342,6 +1467,9 @@ export default function App() {
                     ? 'No similar transactions found.'
                     : 'Click a transaction description in All Transactions or Excluded to search for similar ones.'
                 }
+                sortKey={tableSort.similar.key}
+                sortDir={tableSort.similar.dir}
+                onSortChange={(key, dir) => handleTableSortChange('similar', key, dir)}
               />
             </div>
           </div>
