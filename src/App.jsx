@@ -17,6 +17,7 @@ import {
   Save,
   Trash2,
   RotateCcw,
+  Share2,
 } from 'lucide-react'
 import { RAW_REAL_DATA } from './data/transactions.js'
 import { getSpendExclusion } from './data/spendExclusions.js'
@@ -43,6 +44,7 @@ const SECTION_EXPAND_MS = 640
 const SECTION_EXPAND_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const SECTION_EXPAND_INSET = 16
 const SECTION_EXPAND_RADIUS = 16
+const TOAST_MS = 2400
 const SETTINGS_STORAGE_KEY = 'parents-2025.settings'
 const PRESETS_STORAGE_KEY = 'parents-2025.presets'
 
@@ -962,9 +964,56 @@ export default function App() {
   const [selectedSource, setSelectedSource] = useState(initialSettings.selectedSource)
   const [presets, setPresets] = useState(() => loadPresets())
   const [selectedPresetId, setSelectedPresetId] = useState('')
+  const [shareToastVisible, setShareToastVisible] = useState(false)
   const expandPhaseRef = useRef(expandPhase)
+  const shareToastTimeoutRef = useRef(null)
 
   expandPhaseRef.current = expandPhase
+
+  function clearShareToastTimeout() {
+    clearTimeout(shareToastTimeoutRef.current)
+    shareToastTimeoutRef.current = null
+  }
+
+  function showShareToast() {
+    clearShareToastTimeout()
+    setShareToastVisible(true)
+    shareToastTimeoutRef.current = setTimeout(() => {
+      setShareToastVisible(false)
+      shareToastTimeoutRef.current = null
+    }, TOAST_MS)
+  }
+
+  function buildShareUrl() {
+    const sectionExpanded = expandPhase === 'expanded' || expandPhase === 'animating-in'
+    const queryString = buildQueryString({
+      selectedMonth,
+      amountMin,
+      amountMax,
+      selectedSource,
+      top10Mode,
+      activeTab,
+      sectionExpanded,
+      similarQuery,
+      excludedIds: [...excludedIds],
+      tableSort,
+    }, amountBounds)
+
+    const path = `${window.location.origin}${window.location.pathname}`
+
+    return queryString ? `${path}?${queryString}` : path
+  }
+
+  async function handleShareLink() {
+    const url = buildShareUrl()
+
+    try {
+      await navigator.clipboard.writeText(url)
+      showShareToast()
+    } catch {
+      window.prompt('Copy this link:', url)
+    }
+  }
 
   function clampAmount(value, fallback) {
     if (typeof value !== 'number') return fallback
@@ -1489,7 +1538,10 @@ export default function App() {
     else expandSection()
   }
 
-  useEffect(() => () => clearExpandTimeout(), [])
+  useEffect(() => () => {
+    clearExpandTimeout()
+    clearShareToastTimeout()
+  }, [])
 
   useEffect(() => {
     if (expandPhase === 'collapsed') return
@@ -1556,6 +1608,16 @@ export default function App() {
             className="bg-white border border-slate-200 rounded-xl p-2 shadow-md inline-flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors"
           >
             <RotateCcw className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShareLink}
+            title="Copy share link"
+            aria-label="Copy share link"
+            className="bg-white border border-slate-200 rounded-xl p-2 shadow-md inline-flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors"
+          >
+            <Share2 className="w-5 h-5" />
           </button>
 
           <div className="bg-white border border-slate-200 rounded-xl p-2 shadow-md flex items-center gap-3">
@@ -2035,6 +2097,18 @@ export default function App() {
             </div>
           </div>
         </div>
+      </div>
+
+      <div
+        role="status"
+        aria-live="polite"
+        className={`fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg transition-all duration-300 ${
+          shareToastVisible
+            ? 'opacity-100 translate-y-0'
+            : 'opacity-0 translate-y-2 pointer-events-none'
+        }`}
+      >
+        Link copied to clipboard
       </div>
     </div>
   )
