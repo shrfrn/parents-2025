@@ -1,0 +1,818 @@
+import React, { useState, useMemo, useRef, useEffect } from 'react'
+import { 
+  BarChart3, 
+  CreditCard, 
+  Landmark, 
+  Wallet, 
+  TrendingDown, 
+  Filter,
+  List,
+  Ban,
+  Search,
+  ArrowUp,
+  ArrowDown,
+} from 'lucide-react'
+import { RAW_REAL_DATA } from './data/transactions.js'
+import { getSpendExclusion } from './data/spendExclusions.js'
+
+// Pre-process real data to match the component's required structure
+const processedRealData = RAW_REAL_DATA.map((tx, idx) => {
+  const d = new Date(tx.date)
+  const spendExclusionReason = getSpendExclusion(tx)
+
+  return {
+    ...tx,
+    id: `TX-${idx + 1}`,
+    date: d,
+    timestamp: d.getTime(),
+    month: d.getMonth(),
+    spendExclusionReason,
+    isExcludedFromSpend: Boolean(spendExclusionReason),
+  }
+}).sort((a, b) => b.timestamp - a.timestamp)
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const TAB_BODY_HEIGHT_CLASS = 'h-[360px]'
+
+const TABLE_COLUMNS = [
+	{ key: 'date', label: 'Date', align: 'left' },
+	{ key: 'description', label: 'Description', align: 'left' },
+	{ key: 'source', label: 'Source', align: 'left' },
+	{ key: 'amount', label: 'Amount', align: 'right' },
+]
+
+function formatCurrency(val) {
+	return new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', maximumFractionDigits: 0 }).format(val)
+}
+
+function formatSourceLabel(source) {
+	if (source.startsWith('Bank')) return 'Bank'
+
+	const ccMatch = source.match(/CC\s+(\d+)/)
+	if (ccMatch) return ccMatch[1]
+
+	return source
+}
+
+function normalizeDescription(text) {
+	return String(text)
+		.toLowerCase()
+		.replace(/["״]/g, '')
+		.replace(/\s+/g, ' ')
+		.trim()
+}
+
+function descriptionsAreSimilar(a, b) {
+	const left = normalizeDescription(a)
+	const right = normalizeDescription(b)
+
+	if (!left || !right) return false
+	if (left === right) return true
+
+	const shorter = left.length <= right.length ? left : right
+	const longer = left.length <= right.length ? right : left
+
+	// One description fully contains the other (e.g. ישראכרט vs ישראכרט בעמ)
+	if (shorter.length >= 3 && longer.includes(shorter)) return true
+
+	// Share a meaningful leading token (first word / merchant stem)
+	const leftToken = left.split(/[\s\-/,]+/)[0]
+	const rightToken = right.split(/[\s\-/,]+/)[0]
+
+	if (leftToken.length >= 4 && leftToken === rightToken) return true
+
+	return false
+}
+
+function compareTransactions(a, b, sortKey, sortDir) {
+	const dir = sortDir === 'asc' ? 1 : -1
+
+	if (sortKey === 'date') return (a.timestamp - b.timestamp) * dir
+	if (sortKey === 'amount') return (a.amount - b.amount) * dir
+
+	const aVal = sortKey === 'source' ? formatSourceLabel(a.source) : a[sortKey]
+	const bVal = sortKey === 'source' ? formatSourceLabel(b.source) : b[sortKey]
+
+	return String(aVal).localeCompare(String(bVal), undefined, { sensitivity: 'base', numeric: true }) * dir
+}
+
+function InclusionCheckbox({ checked, onChange, title }) {
+	return (
+		<label className="relative flex items-center cursor-pointer shrink-0" title={title}>
+			<input
+				type="checkbox"
+				className="peer sr-only"
+				checked={checked}
+				onChange={onChange}
+			/>
+			<div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${
+				checked ? 'bg-indigo-500 border-indigo-500' : 'border-slate-300 bg-white hover:border-indigo-400'
+			}`}>
+				{checked && (
+					<svg className="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+						<path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+					</svg>
+				)}
+			</div>
+		</label>
+	)
+}
+
+function TransactionsTable({ transactions, excludedIds, onToggle, emptyMessage, dimExcluded = true, onDescriptionClick }) {
+	const [sortKey, setSortKey] = useState('date')
+	const [sortDir, setSortDir] = useState('desc')
+
+	const sortedTransactions = useMemo(() => {
+		return [...transactions].sort((a, b) => compareTransactions(a, b, sortKey, sortDir))
+	}, [transactions, sortKey, sortDir])
+
+	function handleSort(key) {
+		if (sortKey === key) {
+			setSortDir(prev => prev === 'asc' ? 'desc' : 'asc')
+			return
+		}
+
+		setSortKey(key)
+		setSortDir(key === 'amount' || key === 'date' ? 'desc' : 'asc')
+	}
+
+	if (transactions.length === 0) {
+		return (
+			<div className="flex flex-col items-center justify-center h-full py-16 text-slate-400">
+				<p>{emptyMessage || 'No transactions found for this timeframe.'}</p>
+			</div>
+		)
+	}
+
+	return (
+		<div className="h-full overflow-auto">
+			<table className="w-full text-sm">
+				<thead>
+					<tr className="border-b border-slate-200">
+						<th className="w-12 px-3 py-3 sticky top-0 z-10 bg-slate-50"></th>
+						{TABLE_COLUMNS.map(col => {
+							const isActive = sortKey === col.key
+							const SortIcon = sortDir === 'asc' ? ArrowUp : ArrowDown
+
+							return (
+								<th
+									key={col.key}
+									className={`px-3 py-3 font-semibold text-slate-600 select-none cursor-pointer hover:text-slate-900 sticky top-0 z-10 bg-slate-50 ${
+										col.align === 'right' ? 'text-right' : 'text-left'
+									}`}
+									onClick={() => handleSort(col.key)}
+								>
+									<span className={`inline-flex items-center gap-1.5 ${col.align === 'right' ? 'flex-row-reverse' : ''}`}>
+										{col.label}
+										{isActive
+											? <SortIcon className="w-3.5 h-3.5 text-indigo-500" />
+											: <span className="w-3.5 h-3.5" />
+										}
+									</span>
+								</th>
+							)
+						})}
+					</tr>
+				</thead>
+				<tbody>
+					{sortedTransactions.map(tx => {
+						const isExcluded = excludedIds.has(tx.id)
+						const showAsExcluded = dimExcluded && isExcluded
+
+						return (
+							<tr
+								key={tx.id}
+								className={`border-b border-slate-100 transition-colors ${
+									showAsExcluded
+										? 'bg-slate-50 opacity-60'
+										: 'hover:bg-slate-50/80'
+								}`}
+							>
+								<td className="px-3 py-2.5">
+									<InclusionCheckbox
+										checked={!isExcluded}
+										onChange={() => onToggle(tx.id)}
+										title={isExcluded ? 'Include in metrics' : 'Exclude from metrics'}
+									/>
+								</td>
+								<td className={`px-3 py-2.5 whitespace-nowrap ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-600'}`}>
+									{tx.date.toLocaleDateString('en-GB')}
+								</td>
+								<td className={`px-3 py-2.5 ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
+									{onDescriptionClick ? (
+										<button
+											type="button"
+											onClick={() => onDescriptionClick(tx)}
+											title="Find similar descriptions"
+											className={`text-left bg-transparent border-0 p-0 cursor-pointer hover:text-indigo-600 hover:underline ${
+												showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-800'
+											}`}
+										>
+											{tx.description}
+										</button>
+									) : (
+										tx.description
+									)}
+								</td>
+								<td className="px-3 py-2.5">
+									<span className="bg-slate-100 px-1.5 py-0.5 rounded text-xs text-slate-500">
+										{formatSourceLabel(tx.source)}
+									</span>
+								</td>
+								<td className={`px-3 py-2.5 text-right font-semibold whitespace-nowrap ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+									{formatCurrency(tx.amount)}
+								</td>
+							</tr>
+						)
+					})}
+				</tbody>
+			</table>
+		</div>
+	)
+}
+
+function Top10Card({ tx, isExcluded, onToggle, formatCurrency, formatSourceLabel }) {
+  const [showTooltip, setShowTooltip] = useState(false)
+  const [tooltipOpaque, setTooltipOpaque] = useState(false)
+  const descriptionRef = useRef(null)
+  const hoverTimeoutRef = useRef(null)
+
+  useEffect(() => () => clearTimeout(hoverTimeoutRef.current), [])
+
+  function clearTooltip() {
+    clearTimeout(hoverTimeoutRef.current)
+    setTooltipOpaque(false)
+    setShowTooltip(false)
+  }
+
+  function handleMouseEnter() {
+    const el = descriptionRef.current
+    if (!el || el.scrollWidth <= el.clientWidth) return
+
+    hoverTimeoutRef.current = setTimeout(() => {
+      setShowTooltip(true)
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => setTooltipOpaque(true))
+      })
+    }, 400)
+  }
+
+  function handleMouseLeave() {
+    clearTooltip()
+  }
+
+  return (
+    <div
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className={`relative grid grid-cols-[auto_1fr_auto] grid-rows-[auto_auto] gap-x-3 gap-y-0.5 items-center p-3 rounded-xl border transition-all ${
+        isExcluded
+          ? 'border-slate-200 bg-slate-50 opacity-60 grayscale'
+          : 'border-slate-100 bg-white shadow-sm hover:border-indigo-200 hover:shadow-md'
+      }`}
+    >
+      {showTooltip && (
+        <div className={`absolute left-3 right-3 bottom-full mb-2 z-30 bg-slate-800 text-white text-xs py-2 px-3 rounded shadow-lg pointer-events-none transition-opacity duration-500 ease-out ${tooltipOpaque ? 'opacity-100' : 'opacity-0'}`}>
+          {tx.description}
+        </div>
+      )}
+
+      <label className="relative flex items-center cursor-pointer shrink-0 row-start-1 col-start-1 self-center">
+        <input
+          type="checkbox"
+          className="peer sr-only"
+          checked={!isExcluded}
+          onChange={onToggle}
+        />
+        <div className={`w-6 h-6 rounded border-2 flex items-center justify-center transition-colors ${
+          !isExcluded ? 'bg-indigo-500 border-indigo-500' : 'border-slate-300 bg-white peer-hover:border-indigo-400'
+        }`}>
+          {!isExcluded && (
+            <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          )}
+        </div>
+      </label>
+
+      <span
+        ref={descriptionRef}
+        className={`row-start-1 col-start-2 font-semibold truncate min-w-0 ${isExcluded ? 'text-slate-500 line-through' : 'text-slate-800'}`}
+      >
+        {tx.description}
+      </span>
+
+      <span className={`row-start-1 col-start-3 font-bold whitespace-nowrap text-right ${isExcluded ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+        {formatCurrency(tx.amount)}
+      </span>
+
+      <div className="row-start-2 col-start-2 col-span-2 flex items-center gap-2 text-xs text-slate-400 min-w-0">
+        <span className="bg-slate-100 px-1.5 py-0.5 rounded shrink-0">{formatSourceLabel(tx.source)}</span>
+        <span className="truncate">{tx.date.toLocaleDateString('en-GB')}</span>
+      </div>
+    </div>
+  )
+}
+
+export default function App() {
+  // State
+  const [selectedMonth, setSelectedMonth] = useState('ALL') // 'ALL' or 0-11
+  const [excludedIds, setExcludedIds] = useState(new Set())
+  const [activeTab, setActiveTab] = useState('chart') // 'chart' | 'transactions' | 'excluded' | 'similar'
+  const [similarQuery, setSimilarQuery] = useState(null)
+
+  // 1. Data Consolidation & Double-Counting Prevention
+  // Filter out CC bill duplicates and non-spend technical allocations.
+  const consolidatedTransactions = useMemo(() => {
+    return processedRealData.filter(tx => !tx.isCcPayment && !tx.isExcludedFromSpend)
+  }, [])
+
+  // 2. Apply Timeframe Filter
+  const timeframeTransactions = useMemo(() => {
+    if (selectedMonth === 'ALL') return consolidatedTransactions
+    return consolidatedTransactions.filter(tx => tx.month === parseInt(selectedMonth))
+  }, [consolidatedTransactions, selectedMonth])
+
+  const excludedTransactions = useMemo(() => {
+    return consolidatedTransactions.filter(tx => excludedIds.has(tx.id))
+  }, [consolidatedTransactions, excludedIds])
+
+  const similarTransactions = useMemo(() => {
+    if (!similarQuery) return []
+
+    return consolidatedTransactions.filter(tx => descriptionsAreSimilar(tx.description, similarQuery))
+  }, [consolidatedTransactions, similarQuery])
+
+  // 3. Metrics Calculation
+  const annualTotalNet = useMemo(() =>
+    consolidatedTransactions
+      .filter(tx => !excludedIds.has(tx.id))
+      .reduce((sum, tx) => sum + tx.amount, 0)
+  , [consolidatedTransactions, excludedIds])
+
+  const averageMonthlySpend = annualTotalNet / 12
+
+  const timeframeGrossTotal = useMemo(() =>
+    timeframeTransactions.reduce((sum, tx) => sum + tx.amount, 0)
+  , [timeframeTransactions])
+
+  const excludedTotal = useMemo(() => {
+    return timeframeTransactions
+      .filter(tx => excludedIds.has(tx.id))
+      .reduce((sum, tx) => sum + tx.amount, 0)
+  }, [timeframeTransactions, excludedIds])
+
+  const totalSpendNet = timeframeGrossTotal - excludedTotal
+
+  // 4. Top 10 List Calculation
+  const top10Transactions = useMemo(() => {
+    return [...timeframeTransactions]
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 10)
+  }, [timeframeTransactions])
+
+  // 5. Monthly Aggregates for Chart
+  const chartData = useMemo(() => {
+    const data = MONTHS.map((name, index) => ({
+      month: name,
+      index,
+      total: 0
+    }))
+
+    consolidatedTransactions.forEach(tx => {
+      if (!excludedIds.has(tx.id)) {
+        data[tx.month].total += tx.amount;
+      }
+    })
+
+    return data
+  }, [consolidatedTransactions, excludedIds])
+
+  const chartScale = useMemo(() => {
+    const values = chartData.map(d => d.total).concat(averageMonthlySpend)
+    const rawMin = Math.min(...values)
+    const rawMax = Math.max(...values)
+    const span = rawMax - rawMin || 1
+    const padding = span * 0.08
+
+    return {
+      min: rawMin - padding,
+      max: rawMax + padding,
+    }
+  }, [chartData, averageMonthlySpend])
+
+  const valueToChartPct = (val) => {
+    const span = chartScale.max - chartScale.min
+    if (span <= 0) return 50
+    return ((val - chartScale.min) / span) * 100
+  }
+
+  // Handlers
+  const toggleExclusion = (id) => {
+    setExcludedIds(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(id)) newSet.delete(id)
+      else newSet.add(id)
+      return newSet
+    })
+  }
+
+  function selectMonthFromChart(monthIndex) {
+    setSelectedMonth(prev => {
+      if (prev !== 'ALL' && parseInt(prev) === monthIndex) return 'ALL'
+      return String(monthIndex)
+    })
+  }
+
+  function restoreAllExclusions() {
+    if (excludedIds.size === 0) return
+
+    const confirmed = window.confirm(
+      `Restore ${excludedIds.size} excluded transaction${excludedIds.size === 1 ? '' : 's'} to all metrics?`
+    )
+
+    if (!confirmed) return
+
+    setExcludedIds(new Set())
+  }
+
+  function searchSimilarDescriptions(tx) {
+    setSimilarQuery(tx.description)
+    setActiveTab('similar')
+  }
+
+  // Logic for the Select/Deselect All checkbox
+  const isAllIncluded = top10Transactions.length > 0 && top10Transactions.every(tx => !excludedIds.has(tx.id))
+
+  const toggleAll = () => {
+    setExcludedIds(prev => {
+      const newSet = new Set(prev)
+      if (isAllIncluded) {
+        // If all are currently included, exclude all Top 10
+        top10Transactions.forEach(tx => newSet.add(tx.id))
+      } else {
+        // Otherwise, include all Top 10
+        top10Transactions.forEach(tx => newSet.delete(tx.id))
+      }
+      return newSet
+    })
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 font-sans">
+
+      {/* Timeframe Slicer — fixed while scrolling */}
+      <div className="fixed top-4 right-4 md:top-8 md:right-8 z-50 bg-white border border-slate-200 rounded-xl p-2 shadow-md flex items-center gap-3">
+        <Filter className="w-5 h-5 text-slate-400 ml-2" />
+        <select
+          value={selectedMonth}
+          onChange={(e) => setSelectedMonth(e.target.value)}
+          className="bg-transparent border-none text-slate-700 font-medium focus:ring-0 cursor-pointer outline-none pr-4"
+        >
+          <option value="ALL">Full Year 2025</option>
+          <hr />
+          {MONTHS.map((m, i) => (
+            <option key={m} value={i}>{m} 2025</option>
+          ))}
+        </select>
+      </div>
+      
+      {/* HEADER */}
+      <div className="max-w-7xl mx-auto mb-8 pr-36 md:pr-48">
+        <div>
+          <h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2">
+            <Wallet className="w-8 h-8 text-blue-600" />
+            Financial Canvas 2025
+          </h1>
+          <p className="text-slate-500 mt-1">Consolidated spending analytics (Full 2025 Data)</p>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto flex flex-col gap-6">
+
+        {/* KPI CARDS ROW */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          
+          {/* Total Spend KPI */}
+          <div className="bg-white rounded-2xl p-6 shadow-[0_2px_10px_-3px_rgba(6,81,237,0.1)] border border-slate-100 flex flex-col justify-between relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-blue-50 rounded-bl-full -mr-4 -mt-4 transition-transform z-0"></div>
+            <div className="relative z-10 flex justify-between items-start">
+              <div>
+                <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Total Spend</p>
+                <h2 className="text-4xl font-bold text-slate-900 mt-2">{formatCurrency(totalSpendNet)}</h2>
+              </div>
+              <div className="p-3 bg-blue-100 text-blue-600 rounded-xl">
+                <Landmark className="w-6 h-6" />
+              </div>
+            </div>
+            <div className="relative z-10 mt-4 text-sm text-slate-500 flex justify-between items-center min-h-6">
+              <span>Timeframe: {selectedMonth === 'ALL' ? '12 Months' : `${MONTHS[selectedMonth]}`}</span>
+              {excludedTotal > 0 ? (
+                <button
+                  type="button"
+                  onClick={restoreAllExclusions}
+                  title="Restore all excluded transactions"
+                  className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded text-xs font-medium border border-amber-200 cursor-pointer hover:bg-amber-100 hover:border-amber-300 transition-colors"
+                >
+                  -{formatCurrency(excludedTotal)} excluded
+                </button>
+              ) : (
+                <span
+                  className="invisible px-2 py-0.5 rounded text-xs font-medium border border-transparent select-none"
+                  aria-hidden="true"
+                >
+                  -0₪ excluded
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Average Monthly Spend KPI */}
+          <div className="bg-white rounded-2xl p-6 shadow-[0_2px_10px_-3px_rgba(6,81,237,0.1)] border border-slate-100 flex flex-col justify-between relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-50 rounded-bl-full -mr-4 -mt-4 transition-transform z-0"></div>
+            <div className="relative z-10 flex justify-between items-start">
+              <div>
+                <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Avg Monthly Spend</p>
+                <h2 className="text-4xl font-bold text-slate-900 mt-2">{formatCurrency(averageMonthlySpend)}</h2>
+              </div>
+              <div className="p-3 bg-emerald-100 text-emerald-600 rounded-xl">
+                <TrendingDown className="w-6 h-6" />
+              </div>
+            </div>
+            <p className="relative z-10 mt-4 text-sm text-slate-500">Full-year total ÷ 12 (respects exclusions)</p>
+          </div>
+
+          {/* Data Source KPI */}
+          <div className="bg-white rounded-2xl p-6 shadow-[0_2px_10px_-3px_rgba(6,81,237,0.1)] border border-slate-100 flex flex-col justify-between relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-purple-50 rounded-bl-full -mr-4 -mt-4 transition-transform z-0"></div>
+            <div className="relative z-10 flex justify-between items-start">
+              <div>
+                <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Transactions Analyzed</p>
+                <h2 className="text-4xl font-bold text-slate-900 mt-2">{timeframeTransactions.length}</h2>
+              </div>
+              <div className="p-3 bg-purple-100 text-purple-600 rounded-xl">
+                <CreditCard className="w-6 h-6" />
+              </div>
+            </div>
+            <p className="relative z-10 mt-4 text-sm text-slate-500">CC bills automatically excluded from bank feed.</p>
+          </div>
+        </div>
+
+        {/* Top 10 — full-width fluid grid */}
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col">
+          <div className="px-4 pt-4 pb-3 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+            <div className="flex items-center gap-4 pl-3">
+              {/* Select/Deselect All Checkbox — aligned with list item checkboxes */}
+              <label className="relative flex items-center cursor-pointer shrink-0" title="Select/Deselect All">
+                <input 
+                  type="checkbox" 
+                  className="peer sr-only"
+                  checked={isAllIncluded}
+                  onChange={toggleAll}
+                />
+                <div className={`w-6 h-6 rounded border-2 flex items-center justify-center transition-colors ${
+                  isAllIncluded ? 'bg-indigo-500 border-indigo-500' : 'border-slate-300 bg-white hover:border-indigo-400'
+                }`}>
+                  {isAllIncluded && (
+                    <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  )}
+                </div>
+              </label>
+              
+              <h3 className="text-lg font-bold text-slate-800">
+                Top 10 Expenditures
+              </h3>
+            </div>
+            <span className="text-xs font-medium text-slate-500 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
+              Interactive
+            </span>
+          </div>
+          
+          <div className="p-4">
+            {top10Transactions.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-slate-400">
+                <p>No transactions found.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3">
+                {top10Transactions.map(tx => (
+                  <Top10Card
+                    key={tx.id}
+                    tx={tx}
+                    isExcluded={excludedIds.has(tx.id)}
+                    onToggle={() => toggleExclusion(tx.id)}
+                    formatCurrency={formatCurrency}
+                    formatSourceLabel={formatSourceLabel}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Chart / Transactions tabs */}
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 pt-3">
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('chart')}
+                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                  activeTab === 'chart'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+                Monthly Spend
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('transactions')}
+                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                  activeTab === 'transactions'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <List className="w-4 h-4" />
+                All Transactions
+                <span className="text-xs font-medium bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
+                  {timeframeTransactions.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('excluded')}
+                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                  activeTab === 'excluded'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Ban className="w-4 h-4" />
+                Excluded
+                <span className="text-xs font-medium bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
+                  {excludedTransactions.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('similar')}
+                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                  activeTab === 'similar'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Search className="w-4 h-4" />
+                Similar
+                {similarQuery && (
+                  <span className="text-xs font-medium bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
+                    {similarTransactions.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {activeTab === 'chart' && (
+              <div className="hidden sm:flex items-center gap-4 text-xs font-medium pb-2">
+                <div className="flex items-center gap-1.5 text-slate-600">
+                  <div className="w-3 h-3 rounded-sm bg-blue-500"></div> Total Spend
+                </div>
+                <div className="flex items-center gap-1.5 text-slate-600">
+                  <div className="w-4 h-0.5 bg-emerald-500"></div> Avg. Benchmark
+                </div>
+              </div>
+            )}
+          </div>
+
+          {activeTab === 'chart' ? (
+            <div className={`flex flex-col p-6 ${TAB_BODY_HEIGHT_CLASS}`}>
+              {/* Custom CSS Bar Chart */}
+              <div className="flex-1 min-h-0 w-full flex flex-col pt-2 pl-12 pr-4 pb-2">
+
+                {/* Chart Area (Perfectly aligned bounding box) */}
+                <div className="relative flex-1 min-h-0 w-full">
+
+                  {/* Background Grid Lines (Y-Axis) — scaled to data range, not zero */}
+                  <div className="absolute inset-0 flex flex-col justify-between pointer-events-none">
+                    {[1, 0.75, 0.5, 0.25, 0].map(tick => {
+                      const tickValue = chartScale.min + (chartScale.max - chartScale.min) * tick
+
+                      return (
+                        <div key={tick} className="border-b border-slate-100 w-full relative h-0">
+                          <span className="absolute -top-2.5 left-0 text-[10px] text-slate-400 bg-white pr-2 -ml-12 w-12 text-right">
+                            ₪{(tickValue / 1000).toFixed(0)}k
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  {/* Bars */}
+                  <div className="absolute inset-0 flex justify-between items-end gap-2 sm:gap-4 z-10">
+                    {chartData.map((data, index) => {
+                      const heightPct = valueToChartPct(data.total)
+                      const isSelected = selectedMonth === 'ALL' || parseInt(selectedMonth) === index
+
+                      return (
+                        <button
+                          key={data.month}
+                          type="button"
+                          onClick={() => selectMonthFromChart(index)}
+                          title={selectedMonth !== 'ALL' && parseInt(selectedMonth) === index
+                            ? `Clear ${data.month} filter`
+                            : `Filter to ${data.month} 2025`}
+                          className="flex flex-col items-center flex-1 h-full justify-end group relative cursor-pointer bg-transparent border-0 p-0"
+                        >
+
+                          {/* Tooltip on hover */}
+                          <div className="opacity-0 group-hover:opacity-100 absolute -top-8 bg-slate-800 text-white text-xs py-1 px-2 rounded transition-opacity pointer-events-none whitespace-nowrap shadow-lg z-30">
+                            {data.month}: {formatCurrency(data.total)}
+                          </div>
+
+                          {/* The Bar */}
+                          <div
+                            className={`w-full rounded-t-md transition-all duration-500 ease-in-out ${
+                              isSelected
+                                ? 'bg-gradient-to-t from-blue-600 to-blue-400 shadow-md group-hover:brightness-110'
+                                : 'bg-slate-200 group-hover:bg-slate-300'
+                            }`}
+                            style={{ height: `${Math.max(heightPct, 2)}%` }}
+                          ></div>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Average Line — rendered above bars */}
+                  <div
+                    className="absolute left-0 right-0 border-b-2 border-dashed border-emerald-500 z-20 pointer-events-none"
+                    style={{ bottom: `${valueToChartPct(averageMonthlySpend)}%` }}
+                  >
+                    <div className="absolute -top-3 right-0 bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded shadow-sm border border-emerald-200">
+                      Avg: {formatCurrency(averageMonthlySpend)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* X-Axis Labels (Separated from the bar area) */}
+                <div className="w-full flex justify-between items-center mt-2 gap-2 sm:gap-4 border-t border-slate-200 pt-2">
+                  {chartData.map((data, index) => {
+                    const isSelected = selectedMonth === 'ALL' || parseInt(selectedMonth) === index
+                    return (
+                      <button
+                        key={data.month}
+                        type="button"
+                        onClick={() => selectMonthFromChart(index)}
+                        className={`flex-1 text-center text-[10px] sm:text-xs font-medium transition-colors cursor-pointer bg-transparent border-0 p-0 ${isSelected ? 'text-slate-800' : 'text-slate-400 hover:text-slate-600'}`}
+                      >
+                        {data.month}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className={`p-2 md:p-4 ${TAB_BODY_HEIGHT_CLASS} flex flex-col`}>
+              {activeTab === 'similar' && similarQuery && (
+                <p className="px-3 pb-3 text-sm text-slate-500 shrink-0">
+                  Similar to <span className="font-semibold text-slate-700">“{similarQuery}”</span>
+                  <span className="text-slate-400"> · across all months</span>
+                </p>
+              )}
+              <div className="flex-1 min-h-0">
+                <TransactionsTable
+                  transactions={
+                    activeTab === 'excluded'
+                      ? excludedTransactions
+                      : activeTab === 'similar'
+                        ? similarTransactions
+                        : timeframeTransactions
+                  }
+                  excludedIds={excludedIds}
+                  onToggle={toggleExclusion}
+                  dimExcluded={activeTab !== 'excluded'}
+                  onDescriptionClick={searchSimilarDescriptions}
+                  emptyMessage={
+                    activeTab === 'excluded'
+                      ? 'No excluded transactions yet. Uncheck a row to exclude it from metrics.'
+                      : activeTab === 'similar'
+                        ? similarQuery
+                          ? 'No similar transactions found.'
+                          : 'Click a transaction description in All Transactions or Excluded to search for similar ones.'
+                        : 'No transactions found for this timeframe.'
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
