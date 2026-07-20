@@ -83,6 +83,113 @@ function compareTransactions(a, b, sortKey, sortDir) {
 	return String(aVal).localeCompare(String(bVal), undefined, { sensitivity: 'base', numeric: true }) * dir
 }
 
+function getAmountBounds(transactions) {
+	let min = Infinity
+	let max = -Infinity
+
+	for (const tx of transactions) {
+		if (tx.amount < min) min = tx.amount
+		if (tx.amount > max) max = tx.amount
+	}
+
+	return { min: Math.floor(min), max: Math.ceil(max) }
+}
+
+function isInAmountRange(tx, min, max) {
+	return tx.amount >= min && tx.amount <= max
+}
+
+function AmountRangeTrack({ min, max, valueMin, valueMax, onMinChange, onMaxChange, onMinReset, onMaxReset }) {
+	const span = max - min || 1
+	const leftPct = ((valueMin - min) / span) * 100
+	const rightPct = ((valueMax - min) / span) * 100
+	const minThumbZ = valueMin > max - span * 0.1 ? 5 : 3
+
+	function handleDoubleClick(event) {
+		const rect = event.currentTarget.getBoundingClientRect()
+		const clickValue = min + ((event.clientX - rect.left) / rect.width) * span
+		const closerToMin = Math.abs(clickValue - valueMin) <= Math.abs(clickValue - valueMax)
+
+		if (closerToMin) onMinReset()
+		else onMaxReset()
+	}
+
+	return (
+		<div className="relative w-28 sm:w-40 h-6" onDoubleClick={handleDoubleClick} title="Double-click a thumb to reset">
+			<div className="absolute top-1/2 left-0 right-0 h-1.5 -translate-y-1/2 rounded-full bg-slate-200" />
+			<div
+				className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-blue-500"
+				style={{ left: `${leftPct}%`, right: `${100 - rightPct}%` }}
+			/>
+			<input
+				type="range"
+				min={min}
+				max={max}
+				step={1}
+				value={valueMin}
+				onChange={onMinChange}
+				aria-label="Minimum amount"
+				className="amount-range-thumb absolute inset-0 w-full appearance-none bg-transparent"
+				style={{ zIndex: minThumbZ }}
+			/>
+			<input
+				type="range"
+				min={min}
+				max={max}
+				step={1}
+				value={valueMax}
+				onChange={onMaxChange}
+				aria-label="Maximum amount"
+				className="amount-range-thumb absolute inset-0 w-full appearance-none bg-transparent"
+				style={{ zIndex: 4 }}
+			/>
+		</div>
+	)
+}
+
+function AmountRangeSlider({ min, max, valueMin, valueMax, onChange }) {
+	const defaultMin = 0
+
+	function handleMinChange(event) {
+		const next = Math.min(Number(event.target.value), valueMax)
+		onChange({ min: next, max: valueMax })
+	}
+
+	function handleMaxChange(event) {
+		const next = Math.max(Number(event.target.value), valueMin)
+		onChange({ min: valueMin, max: next })
+	}
+
+	function handleMinReset() {
+		onChange({ min: Math.min(defaultMin, valueMax), max: valueMax })
+	}
+
+	function handleMaxReset() {
+		onChange({ min: valueMin, max: Math.max(max, valueMin) })
+	}
+
+	return (
+		<div className="flex items-center gap-2 sm:gap-3 pb-2 shrink-0">
+			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3.5rem] text-right">
+				{formatCurrency(valueMin)}
+			</span>
+			<AmountRangeTrack
+				min={min}
+				max={max}
+				valueMin={valueMin}
+				valueMax={valueMax}
+				onMinChange={handleMinChange}
+				onMaxChange={handleMaxChange}
+				onMinReset={handleMinReset}
+				onMaxReset={handleMaxReset}
+			/>
+			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3.5rem]">
+				{formatCurrency(valueMax)}
+			</span>
+		</div>
+	)
+}
+
 function InclusionCheckbox({ checked, onChange, title }) {
 	return (
 		<label className="relative flex items-center cursor-pointer shrink-0" title={title}>
@@ -419,21 +526,50 @@ export default function App() {
     return processedRealData.filter(tx => !tx.isCcPayment && !tx.isExcludedFromSpend)
   }, [])
 
+  const amountBounds = useMemo(
+    () => getAmountBounds(consolidatedTransactions),
+    [consolidatedTransactions],
+  )
+
+  const [amountMin, setAmountMin] = useState(0)
+  const [amountMax, setAmountMax] = useState(amountBounds.max)
+
+  function handleAmountRangeChange({ min, max }) {
+    setAmountMin(min)
+    setAmountMax(max)
+  }
+
+  const amountFilteredTransactions = useMemo(() => {
+    return consolidatedTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
+  }, [consolidatedTransactions, amountMin, amountMax])
+
   // 2. Apply Timeframe Filter
   const timeframeTransactions = useMemo(() => {
     if (selectedMonth === 'ALL') return consolidatedTransactions
     return consolidatedTransactions.filter(tx => tx.month === parseInt(selectedMonth))
   }, [consolidatedTransactions, selectedMonth])
 
+  const visibleTimeframeTransactions = useMemo(() => {
+    return timeframeTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
+  }, [timeframeTransactions, amountMin, amountMax])
+
   const excludedTransactions = useMemo(() => {
     return consolidatedTransactions.filter(tx => excludedIds.has(tx.id))
   }, [consolidatedTransactions, excludedIds])
+
+  const visibleExcludedTransactions = useMemo(() => {
+    return excludedTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
+  }, [excludedTransactions, amountMin, amountMax])
 
   const similarTransactions = useMemo(() => {
     if (!similarQuery) return []
 
     return consolidatedTransactions.filter(tx => descriptionsAreSimilar(tx.description, similarQuery))
   }, [consolidatedTransactions, similarQuery])
+
+  const visibleSimilarTransactions = useMemo(() => {
+    return similarTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
+  }, [similarTransactions, amountMin, amountMax])
 
   // 3. Metrics Calculation
   const annualTotalNet = useMemo(() =>
@@ -443,6 +579,14 @@ export default function App() {
   , [consolidatedTransactions, excludedIds])
 
   const averageMonthlySpend = annualTotalNet / 12
+
+  const chartAverageMonthlySpend = useMemo(() => {
+    const total = amountFilteredTransactions
+      .filter(tx => !excludedIds.has(tx.id))
+      .reduce((sum, tx) => sum + tx.amount, 0)
+
+    return total / 12
+  }, [amountFilteredTransactions, excludedIds])
 
   const timeframeGrossTotal = useMemo(() =>
     timeframeTransactions.reduce((sum, tx) => sum + tx.amount, 0)
@@ -474,17 +618,17 @@ export default function App() {
       total: 0
     }))
 
-    consolidatedTransactions.forEach(tx => {
+    amountFilteredTransactions.forEach(tx => {
       if (!excludedIds.has(tx.id)) {
         data[tx.month].total += tx.amount;
       }
     })
 
     return data
-  }, [consolidatedTransactions, excludedIds])
+  }, [amountFilteredTransactions, excludedIds])
 
   const chartScale = useMemo(() => {
-    const values = chartData.map(d => d.total).concat(averageMonthlySpend)
+    const values = chartData.map(d => d.total).concat(chartAverageMonthlySpend)
     const rawMin = Math.min(...values)
     const rawMax = Math.max(...values)
     const span = rawMax - rawMin || 1
@@ -494,7 +638,7 @@ export default function App() {
       min: rawMin - padding,
       max: rawMax + padding,
     }
-  }, [chartData, averageMonthlySpend])
+  }, [chartData, chartAverageMonthlySpend])
 
   const valueToChartPct = (val) => {
     const span = chartScale.max - chartScale.min
@@ -603,7 +747,7 @@ export default function App() {
             <div className="relative z-10 flex justify-between items-start">
               <div>
                 <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Total Spend</p>
-                <h2 className="text-4xl font-bold text-slate-900 mt-2">{formatCurrency(totalSpendNet)}</h2>
+                <h2 className="text-3xl font-bold text-slate-900 mt-1.5">{formatCurrency(totalSpendNet)}</h2>
               </div>
               <div className="p-3 bg-blue-100 text-blue-600 rounded-xl">
                 <Landmark className="w-6 h-6" />
@@ -637,7 +781,7 @@ export default function App() {
             <div className="relative z-10 flex justify-between items-start">
               <div>
                 <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Avg Monthly Spend</p>
-                <h2 className="text-4xl font-bold text-slate-900 mt-2">{formatCurrency(averageMonthlySpend)}</h2>
+                <h2 className="text-3xl font-bold text-slate-900 mt-1.5">{formatCurrency(averageMonthlySpend)}</h2>
               </div>
               <div className="p-3 bg-emerald-100 text-emerald-600 rounded-xl">
                 <TrendingDown className="w-6 h-6" />
@@ -652,7 +796,7 @@ export default function App() {
             <div className="relative z-10 flex justify-between items-start">
               <div>
                 <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Transactions Analyzed</p>
-                <h2 className="text-4xl font-bold text-slate-900 mt-2">{timeframeTransactions.length}</h2>
+                <h2 className="text-3xl font-bold text-slate-900 mt-1.5">{timeframeTransactions.length}</h2>
               </div>
               <div className="p-3 bg-purple-100 text-purple-600 rounded-xl">
                 <CreditCard className="w-6 h-6" />
@@ -740,7 +884,7 @@ export default function App() {
 
         {/* Chart / Transactions tabs */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col">
-          <div className="flex items-center justify-between border-b border-slate-100 px-4 pt-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-100 px-4 pt-3">
             <div className="flex gap-1">
               <button
                 type="button"
@@ -766,7 +910,7 @@ export default function App() {
                 <List className="w-4 h-4" />
                 All Transactions
                 <span className="text-xs font-medium bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
-                  {timeframeTransactions.length}
+                  {visibleTimeframeTransactions.length}
                 </span>
               </button>
               <button
@@ -781,7 +925,7 @@ export default function App() {
                 <Ban className="w-4 h-4" />
                 Excluded
                 <span className="text-xs font-medium bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
-                  {excludedTransactions.length}
+                  {visibleExcludedTransactions.length}
                 </span>
               </button>
               <button
@@ -797,28 +941,33 @@ export default function App() {
                 Similar
                 {similarQuery && (
                   <span className="text-xs font-medium bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
-                    {similarTransactions.length}
+                    {visibleSimilarTransactions.length}
                   </span>
                 )}
               </button>
             </div>
 
-            {activeTab === 'chart' && (
-              <div className="hidden sm:flex items-center gap-4 text-xs font-medium pb-2">
-                <div className="flex items-center gap-1.5 text-slate-600">
-                  <div className="w-3 h-3 rounded-sm bg-blue-500"></div> Total Spend
-                </div>
-                <div className="flex items-center gap-1.5 text-slate-600">
-                  <div className="w-4 h-0.5 bg-emerald-500"></div> Avg. Benchmark
-                </div>
-              </div>
-            )}
+            <AmountRangeSlider
+              min={amountBounds.min}
+              max={amountBounds.max}
+              valueMin={amountMin}
+              valueMax={amountMax}
+              onChange={handleAmountRangeChange}
+            />
           </div>
 
           <div className={activeTab === 'chart' ? undefined : 'hidden'}>
             <div className={`flex flex-col p-6 ${TAB_BODY_HEIGHT_CLASS}`}>
               {/* Custom CSS Bar Chart */}
               <div className="flex-1 min-h-0 w-full flex flex-col pt-2 pl-12 pr-4 pb-2">
+                <div className="flex items-center justify-end gap-4 text-xs font-medium mb-2 shrink-0">
+                  <div className="flex items-center gap-1.5 text-slate-600">
+                    <div className="w-3 h-3 rounded-sm bg-blue-500"></div> Total Spend
+                  </div>
+                  <div className="flex items-center gap-1.5 text-slate-600">
+                    <div className="w-4 h-0.5 bg-emerald-500"></div> Avg. Benchmark
+                  </div>
+                </div>
 
                 {/* Chart Area (Perfectly aligned bounding box) */}
                 <div className="relative flex-1 min-h-0 w-full">
@@ -877,10 +1026,10 @@ export default function App() {
                   {/* Average Line — rendered above bars */}
                   <div
                     className="absolute left-0 right-0 border-b-2 border-dashed border-emerald-500 z-20 pointer-events-none"
-                    style={{ bottom: `${valueToChartPct(averageMonthlySpend)}%` }}
+                    style={{ bottom: `${valueToChartPct(chartAverageMonthlySpend)}%` }}
                   >
                     <div className="absolute -top-3 right-0 bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded shadow-sm border border-emerald-200">
-                      Avg: {formatCurrency(averageMonthlySpend)}
+                      Avg: {formatCurrency(chartAverageMonthlySpend)}
                     </div>
                   </div>
                 </div>
@@ -915,7 +1064,7 @@ export default function App() {
 
             <div className={`flex-1 min-h-0 ${activeTab === 'transactions' ? '' : 'hidden'}`}>
               <TransactionsTable
-                transactions={timeframeTransactions}
+                transactions={visibleTimeframeTransactions}
                 excludedIds={excludedIds}
                 onToggle={toggleExclusion}
                 onToggleAll={toggleExclusionMany}
@@ -927,7 +1076,7 @@ export default function App() {
 
             <div className={`flex-1 min-h-0 ${activeTab === 'excluded' ? '' : 'hidden'}`}>
               <TransactionsTable
-                transactions={excludedTransactions}
+                transactions={visibleExcludedTransactions}
                 excludedIds={excludedIds}
                 onToggle={toggleExclusion}
                 onToggleAll={toggleExclusionMany}
@@ -939,7 +1088,7 @@ export default function App() {
 
             <div className={`flex-1 min-h-0 ${activeTab === 'similar' ? '' : 'hidden'}`}>
               <TransactionsTable
-                transactions={similarTransactions}
+                transactions={visibleSimilarTransactions}
                 excludedIds={excludedIds}
                 onToggle={toggleExclusion}
                 onToggleAll={toggleExclusionMany}
