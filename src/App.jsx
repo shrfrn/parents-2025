@@ -14,6 +14,9 @@ import {
   Download,
   Maximize2,
   Minimize2,
+  Save,
+  Trash2,
+  RotateCcw,
 } from 'lucide-react'
 import { RAW_REAL_DATA } from './data/transactions.js'
 import { getSpendExclusion } from './data/spendExclusions.js'
@@ -41,6 +44,7 @@ const SECTION_EXPAND_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const SECTION_EXPAND_INSET = 16
 const SECTION_EXPAND_RADIUS = 16
 const SETTINGS_STORAGE_KEY = 'parents-2025.settings'
+const PRESETS_STORAGE_KEY = 'parents-2025.presets'
 
 const DEFAULT_TABLE_SORT = { key: 'date', dir: 'desc' }
 const DEFAULT_SETTINGS = {
@@ -57,6 +61,16 @@ const DEFAULT_SETTINGS = {
 		excluded: { ...DEFAULT_TABLE_SORT },
 		similar: { ...DEFAULT_TABLE_SORT },
 	},
+}
+
+const DEFAULT_PRESET_SETTINGS = {
+	selectedMonth: 'ALL',
+	amountMin: 0,
+	amountMax: null,
+	selectedSource: 'ALL',
+	top10Mode: 'absolute',
+	activeTab: 'chart',
+	sectionExpanded: false,
 }
 
 function loadSettings() {
@@ -97,6 +111,240 @@ function saveSettings(settings) {
 		localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
 	} catch {
 		// Ignore quota / private-mode write failures.
+	}
+}
+
+function loadPresets() {
+	try {
+		const raw = localStorage.getItem(PRESETS_STORAGE_KEY)
+		if (!raw) return []
+
+		const parsed = JSON.parse(raw)
+		if (!Array.isArray(parsed)) return []
+
+		return parsed
+			.filter(preset => preset && typeof preset.id === 'string' && typeof preset.name === 'string')
+			.map(preset => ({
+				id: preset.id,
+				name: preset.name,
+				settings: normalizePresetSettings(preset.settings),
+			}))
+	} catch {
+		return []
+	}
+}
+
+function savePresets(presets) {
+	try {
+		localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(presets))
+	} catch {
+		// Ignore quota / private-mode write failures.
+	}
+}
+
+function normalizePresetSettings(settings = {}) {
+	return {
+		...DEFAULT_PRESET_SETTINGS,
+		...settings,
+		sectionExpanded: Boolean(settings.sectionExpanded),
+	}
+}
+
+function createPresetId() {
+	if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
+
+	return `preset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+const VALID_TABS = new Set(['chart', 'transactions', 'excluded', 'similar'])
+const VALID_TOP10_MODES = new Set(['absolute', 'unique'])
+const VALID_SORT_KEYS = new Set(['date', 'description', 'source', 'amount'])
+const VALID_SORT_DIRS = new Set(['asc', 'desc'])
+const QUERY_PARAM_KEYS = [
+	'month',
+	'min',
+	'max',
+	'source',
+	'top10',
+	'tab',
+	'expanded',
+	'similar',
+	'excluded',
+	'sortTx',
+	'sortEx',
+	'sortSim',
+]
+
+function parseSortParam(value) {
+	if (!value) return null
+
+	const [key, dir] = value.split(':')
+	if (!VALID_SORT_KEYS.has(key) || !VALID_SORT_DIRS.has(dir)) return null
+
+	return { key, dir }
+}
+
+function formatSortParam(sort) {
+	if (!sort?.key || !sort?.dir) return null
+	if (sort.key === DEFAULT_TABLE_SORT.key && sort.dir === DEFAULT_TABLE_SORT.dir) return null
+
+	return `${sort.key}:${sort.dir}`
+}
+
+function parseQuerySettings(search = window.location.search) {
+	const params = new URLSearchParams(search)
+	const hasQuerySettings = QUERY_PARAM_KEYS.some(key => params.has(key))
+	if (!hasQuerySettings) return null
+
+	const settings = {}
+
+	if (params.has('month')) {
+		const month = params.get('month')
+
+		if (month === 'ALL') settings.selectedMonth = 'ALL'
+		else if (/^\d+$/.test(month)) {
+			const index = parseInt(month, 10)
+			if (index >= 0 && index <= 11) settings.selectedMonth = String(index)
+		}
+	}
+
+	if (params.has('min')) {
+		const min = Number(params.get('min'))
+		if (Number.isFinite(min)) settings.amountMin = min
+	}
+
+	if (params.has('max')) {
+		const max = Number(params.get('max'))
+		if (Number.isFinite(max)) settings.amountMax = max
+	}
+
+	if (params.has('source')) {
+		const source = params.get('source')
+		if (source) settings.selectedSource = source
+	}
+
+	if (params.has('top10')) {
+		const top10Mode = params.get('top10')
+		if (VALID_TOP10_MODES.has(top10Mode)) settings.top10Mode = top10Mode
+	}
+
+	if (params.has('tab')) {
+		const activeTab = params.get('tab')
+		if (VALID_TABS.has(activeTab)) settings.activeTab = activeTab
+	}
+
+	if (params.has('expanded')) settings.sectionExpanded = params.get('expanded') === '1'
+
+	if (params.has('similar')) {
+		const similarQuery = params.get('similar')
+		settings.similarQuery = similarQuery || null
+	}
+
+	if (params.has('excluded')) {
+		const raw = params.get('excluded') || ''
+		settings.excludedIds = raw
+			.split(',')
+			.map(id => id.trim())
+			.filter(Boolean)
+	}
+
+	const sortTx = parseSortParam(params.get('sortTx'))
+	const sortEx = parseSortParam(params.get('sortEx'))
+	const sortSim = parseSortParam(params.get('sortSim'))
+
+	if (sortTx || sortEx || sortSim) {
+		settings.tableSort = {
+			...(sortTx ? { transactions: sortTx } : {}),
+			...(sortEx ? { excluded: sortEx } : {}),
+			...(sortSim ? { similar: sortSim } : {}),
+		}
+	}
+
+	return settings
+}
+
+function buildQueryString(settings, amountBounds) {
+	const params = new URLSearchParams()
+	const defaults = cloneDefaultSettings()
+
+	if (settings.selectedMonth !== defaults.selectedMonth)
+		params.set('month', settings.selectedMonth)
+
+	if (typeof settings.amountMin === 'number' && settings.amountMin !== defaults.amountMin)
+		params.set('min', String(settings.amountMin))
+
+	if (
+		typeof settings.amountMax === 'number'
+		&& settings.amountMax !== amountBounds.max
+	)
+		params.set('max', String(settings.amountMax))
+
+	if (settings.selectedSource !== defaults.selectedSource)
+		params.set('source', settings.selectedSource)
+
+	if (settings.top10Mode !== defaults.top10Mode)
+		params.set('top10', settings.top10Mode)
+
+	if (settings.activeTab !== defaults.activeTab)
+		params.set('tab', settings.activeTab)
+
+	if (settings.sectionExpanded) params.set('expanded', '1')
+
+	if (settings.similarQuery) params.set('similar', settings.similarQuery)
+
+	if (settings.excludedIds?.length)
+		params.set('excluded', settings.excludedIds.join(','))
+
+	const sortTx = formatSortParam(settings.tableSort?.transactions)
+	const sortEx = formatSortParam(settings.tableSort?.excluded)
+	const sortSim = formatSortParam(settings.tableSort?.similar)
+
+	if (sortTx) params.set('sortTx', sortTx)
+	if (sortEx) params.set('sortEx', sortEx)
+	if (sortSim) params.set('sortSim', sortSim)
+
+	return params.toString()
+}
+
+function replaceUrlQuery(queryString) {
+	const nextUrl = queryString
+		? `${window.location.pathname}?${queryString}${window.location.hash}`
+		: `${window.location.pathname}${window.location.hash}`
+	const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+
+	if (nextUrl === currentUrl) return
+
+	window.history.replaceState(null, '', nextUrl)
+}
+
+function resolveInitialSettings() {
+	const stored = loadSettings()
+	const fromQuery = parseQuerySettings()
+
+	if (!fromQuery) return { ...stored, sectionExpanded: false }
+
+	return {
+		...stored,
+		...fromQuery,
+		excludedIds: fromQuery.excludedIds ?? stored.excludedIds,
+		tableSort: {
+			transactions: {
+				...DEFAULT_TABLE_SORT,
+				...stored.tableSort?.transactions,
+				...fromQuery.tableSort?.transactions,
+			},
+			excluded: {
+				...DEFAULT_TABLE_SORT,
+				...stored.tableSort?.excluded,
+				...fromQuery.tableSort?.excluded,
+			},
+			similar: {
+				...DEFAULT_TABLE_SORT,
+				...stored.tableSort?.similar,
+				...fromQuery.tableSort?.similar,
+			},
+		},
+		sectionExpanded: Boolean(fromQuery.sectionExpanded),
 	}
 }
 
@@ -670,15 +918,17 @@ function buildUniqueTop10(transactions) {
 }
 
 export default function App() {
-  const savedSettings = useRef(loadSettings()).current
+  const initialSettings = useRef(resolveInitialSettings()).current
+  const skipNextUrlSyncRef = useRef(false)
+  const bootSectionExpandedRef = useRef(Boolean(initialSettings.sectionExpanded))
 
   // State
-  const [selectedMonth, setSelectedMonth] = useState(savedSettings.selectedMonth)
-  const [excludedIds, setExcludedIds] = useState(() => new Set(savedSettings.excludedIds))
-  const [activeTab, setActiveTab] = useState(savedSettings.activeTab)
-  const [similarQuery, setSimilarQuery] = useState(savedSettings.similarQuery)
-  const [top10Mode, setTop10Mode] = useState(savedSettings.top10Mode)
-  const [tableSort, setTableSort] = useState(savedSettings.tableSort)
+  const [selectedMonth, setSelectedMonth] = useState(initialSettings.selectedMonth)
+  const [excludedIds, setExcludedIds] = useState(() => new Set(initialSettings.excludedIds))
+  const [activeTab, setActiveTab] = useState(initialSettings.activeTab)
+  const [similarQuery, setSimilarQuery] = useState(initialSettings.similarQuery)
+  const [top10Mode, setTop10Mode] = useState(initialSettings.top10Mode)
+  const [tableSort, setTableSort] = useState(initialSettings.tableSort)
   const [expandPhase, setExpandPhase] = useState('collapsed') // collapsed | animating-in | expanded | animating-out
   const [floatStyle, setFloatStyle] = useState(null)
   const sectionRef = useRef(null)
@@ -698,18 +948,52 @@ export default function App() {
   )
 
   const [amountMin, setAmountMin] = useState(() => {
-    const saved = savedSettings.amountMin
+    const saved = initialSettings.amountMin
     if (typeof saved !== 'number') return 0
     return Math.min(Math.max(saved, amountBounds.min), amountBounds.max)
   })
 
   const [amountMax, setAmountMax] = useState(() => {
-    const saved = savedSettings.amountMax
+    const saved = initialSettings.amountMax
     if (typeof saved !== 'number') return amountBounds.max
     return Math.min(Math.max(saved, amountBounds.min), amountBounds.max)
   })
 
-  const [selectedSource, setSelectedSource] = useState(savedSettings.selectedSource)
+  const [selectedSource, setSelectedSource] = useState(initialSettings.selectedSource)
+  const [presets, setPresets] = useState(() => loadPresets())
+  const [selectedPresetId, setSelectedPresetId] = useState('')
+  const expandPhaseRef = useRef(expandPhase)
+
+  expandPhaseRef.current = expandPhase
+
+  function clampAmount(value, fallback) {
+    if (typeof value !== 'number') return fallback
+
+    return Math.min(Math.max(value, amountBounds.min), amountBounds.max)
+  }
+
+  function applyLinkableSettings(settings, { syncUrl = true } = {}) {
+    if (!syncUrl) skipNextUrlSyncRef.current = true
+
+    if (settings.selectedMonth != null) setSelectedMonth(settings.selectedMonth)
+    if (settings.amountMin != null || settings.amountMax != null) {
+      if (settings.amountMin != null) setAmountMin(clampAmount(settings.amountMin, amountBounds.min))
+      if (settings.amountMax != null) setAmountMax(clampAmount(settings.amountMax, amountBounds.max))
+    }
+    if (settings.selectedSource != null) setSelectedSource(settings.selectedSource)
+    if (settings.top10Mode != null) setTop10Mode(settings.top10Mode)
+    if (settings.activeTab != null) setActiveTab(settings.activeTab)
+    if ('similarQuery' in settings) setSimilarQuery(settings.similarQuery)
+    if (settings.excludedIds) setExcludedIds(new Set(settings.excludedIds))
+    if (settings.tableSort) {
+      setTableSort(prev => ({
+        transactions: { ...DEFAULT_TABLE_SORT, ...prev.transactions, ...settings.tableSort.transactions },
+        excluded: { ...DEFAULT_TABLE_SORT, ...prev.excluded, ...settings.tableSort.excluded },
+        similar: { ...DEFAULT_TABLE_SORT, ...prev.similar, ...settings.tableSort.similar },
+      }))
+    }
+    if ('sectionExpanded' in settings) applySectionExpanded(Boolean(settings.sectionExpanded))
+  }
 
   function handleAmountRangeChange({ min, max }) {
     setAmountMin(min)
@@ -721,6 +1005,129 @@ export default function App() {
       ...prev,
       [tableKey]: { key, dir },
     }))
+  }
+
+  function capturePresetSettings() {
+    const sectionExpanded = expandPhase === 'expanded' || expandPhase === 'animating-in'
+
+    return normalizePresetSettings({
+      selectedMonth,
+      amountMin,
+      amountMax,
+      selectedSource,
+      top10Mode,
+      activeTab,
+      sectionExpanded,
+    })
+  }
+
+  function applySectionExpanded(wantExpanded) {
+    requestAnimationFrame(() => {
+      const currentlyExpanded = expandPhaseRef.current === 'expanded'
+        || expandPhaseRef.current === 'animating-in'
+
+      if (wantExpanded === currentlyExpanded) return
+      if (wantExpanded) expandSection()
+      else collapseSection()
+    })
+  }
+
+  function applyPresetSettings(settings) {
+    const next = normalizePresetSettings(settings)
+
+    applyLinkableSettings({
+      selectedMonth: next.selectedMonth,
+      amountMin: typeof next.amountMin === 'number' ? next.amountMin : amountBounds.min,
+      amountMax: typeof next.amountMax === 'number' ? next.amountMax : amountBounds.max,
+      selectedSource: next.selectedSource,
+      top10Mode: next.top10Mode,
+      activeTab: next.activeTab,
+      sectionExpanded: next.sectionExpanded,
+    })
+  }
+
+  function handlePresetSelect(event) {
+    const presetId = event.target.value
+
+    setSelectedPresetId(presetId)
+    if (!presetId) return
+
+    const preset = presets.find(item => item.id === presetId)
+    if (!preset) return
+
+    applyPresetSettings(preset.settings)
+  }
+
+  function handleSavePreset() {
+    const name = window.prompt('Preset name:')
+    if (name === null) return
+
+    const trimmedName = name.trim()
+    if (!trimmedName) return
+
+    const settings = capturePresetSettings()
+    const existing = presets.find(preset => preset.name.toLowerCase() === trimmedName.toLowerCase())
+
+    if (existing) {
+      const overwrite = window.confirm(
+        `A preset named "${existing.name}" already exists. Overwrite it?`,
+      )
+      if (!overwrite) return
+
+      const nextPresets = presets.map(preset =>
+        preset.id === existing.id
+          ? { ...preset, name: trimmedName, settings }
+          : preset,
+      )
+
+      setPresets(nextPresets)
+      setSelectedPresetId(existing.id)
+      savePresets(nextPresets)
+      return
+    }
+
+    const nextPreset = { id: createPresetId(), name: trimmedName, settings }
+    const nextPresets = [...presets, nextPreset]
+
+    setPresets(nextPresets)
+    setSelectedPresetId(nextPreset.id)
+    savePresets(nextPresets)
+  }
+
+  function handleDeletePreset() {
+    if (!selectedPresetId) return
+
+    const preset = presets.find(item => item.id === selectedPresetId)
+    if (!preset) return
+
+    const confirmed = window.confirm(`Delete preset "${preset.name}"?`)
+    if (!confirmed) return
+
+    const nextPresets = presets.filter(item => item.id !== selectedPresetId)
+
+    setPresets(nextPresets)
+    setSelectedPresetId('')
+    savePresets(nextPresets)
+  }
+
+  function handleResetSettings() {
+    const confirmed = window.confirm('Reset all filters, sorting, and view settings to defaults?')
+    if (!confirmed) return
+
+    const defaults = cloneDefaultSettings()
+    const nextAmountMin = Math.min(Math.max(0, amountBounds.min), amountBounds.max)
+
+    setSelectedMonth(defaults.selectedMonth)
+    setExcludedIds(new Set())
+    setActiveTab(defaults.activeTab)
+    setSimilarQuery(defaults.similarQuery)
+    setTop10Mode(defaults.top10Mode)
+    setTableSort(defaults.tableSort)
+    setAmountMin(nextAmountMin)
+    setAmountMax(amountBounds.max)
+    setSelectedSource(defaults.selectedSource)
+    setSelectedPresetId('')
+    applySectionExpanded(false)
   }
 
   useEffect(() => {
@@ -746,6 +1153,88 @@ export default function App() {
     selectedSource,
     tableSort,
   ])
+
+  useEffect(() => {
+    if (skipNextUrlSyncRef.current) {
+      skipNextUrlSyncRef.current = false
+      return
+    }
+
+    const sectionExpanded = expandPhase === 'expanded' || expandPhase === 'animating-in'
+    const queryString = buildQueryString({
+      selectedMonth,
+      amountMin,
+      amountMax,
+      selectedSource,
+      top10Mode,
+      activeTab,
+      sectionExpanded,
+      similarQuery,
+      excludedIds: [...excludedIds],
+      tableSort,
+    }, amountBounds)
+
+    replaceUrlQuery(queryString)
+  }, [
+    selectedMonth,
+    amountMin,
+    amountMax,
+    selectedSource,
+    top10Mode,
+    activeTab,
+    expandPhase,
+    similarQuery,
+    excludedIds,
+    tableSort,
+    amountBounds,
+  ])
+
+  useEffect(() => {
+    function handlePopState() {
+      const fromQuery = parseQuerySettings()
+      const defaults = cloneDefaultSettings()
+
+      applyLinkableSettings({
+        selectedMonth: fromQuery?.selectedMonth ?? defaults.selectedMonth,
+        amountMin: fromQuery?.amountMin ?? defaults.amountMin,
+        amountMax: fromQuery?.amountMax ?? amountBounds.max,
+        selectedSource: fromQuery?.selectedSource ?? defaults.selectedSource,
+        top10Mode: fromQuery?.top10Mode ?? defaults.top10Mode,
+        activeTab: fromQuery?.activeTab ?? defaults.activeTab,
+        similarQuery: fromQuery && 'similarQuery' in fromQuery
+          ? fromQuery.similarQuery
+          : defaults.similarQuery,
+        excludedIds: fromQuery?.excludedIds ?? [],
+        tableSort: {
+          transactions: {
+            ...DEFAULT_TABLE_SORT,
+            ...fromQuery?.tableSort?.transactions,
+          },
+          excluded: {
+            ...DEFAULT_TABLE_SORT,
+            ...fromQuery?.tableSort?.excluded,
+          },
+          similar: {
+            ...DEFAULT_TABLE_SORT,
+            ...fromQuery?.tableSort?.similar,
+          },
+        },
+        sectionExpanded: Boolean(fromQuery?.sectionExpanded),
+      }, { syncUrl: false })
+
+      setSelectedPresetId('')
+    }
+
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [amountBounds])
+
+  useEffect(() => {
+    if (!bootSectionExpandedRef.current) return
+
+    bootSectionExpandedRef.current = false
+    applySectionExpanded(true)
+  }, [])
 
   const sourceOptions = useMemo(() => {
     const sources = new Set(consolidatedTransactions.map(tx => tx.source))
@@ -1047,15 +1536,62 @@ export default function App() {
           ))}
         </select>
       </div>
-      
-      {/* HEADER */}
-      <div className="max-w-7xl mx-auto mb-8 pr-36 md:pr-48">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2">
-            <Wallet className="w-8 h-8 text-blue-600" />
+
+      {/* HEADER — title + presets scroll; month slicer stays fixed */}
+      <div className="max-w-7xl mx-auto mb-8 pr-[11.25rem] md:pr-[13rem] flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2 leading-none">
+            <Wallet className="w-8 h-8 text-blue-600 shrink-0" />
             Financial Canvas 2025
           </h1>
           <p className="text-slate-500 mt-1">Consolidated spending analytics (Full 2025 Data)</p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleResetSettings}
+            title="Reset all settings to defaults"
+            aria-label="Reset all settings to defaults"
+            className="bg-white border border-slate-200 rounded-xl p-2 shadow-md inline-flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors"
+          >
+            <RotateCcw className="w-5 h-5" />
+          </button>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-2 shadow-md flex items-center gap-3">
+            <select
+              value={selectedPresetId}
+              onChange={handlePresetSelect}
+              className="bg-transparent border-none text-slate-700 font-medium focus:ring-0 cursor-pointer outline-none min-w-[8rem] pr-4"
+              aria-label="Saved presets"
+            >
+              <option value="">Saved presets…</option>
+              {presets.map(preset => (
+                <option key={preset.id} value={preset.id}>{preset.name}</option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={handleSavePreset}
+              title="Save current view as preset"
+              aria-label="Save current view as preset"
+              className="inline-flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors"
+            >
+              <Save className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDeletePreset}
+              disabled={!selectedPresetId}
+              title="Delete selected preset"
+              aria-label="Delete selected preset"
+              className="inline-flex items-center justify-center text-slate-400 hover:text-red-600 transition-colors mr-1 disabled:opacity-30 disabled:hover:text-slate-400 disabled:cursor-not-allowed"
+            >
+              <Trash2 className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </div>
 
