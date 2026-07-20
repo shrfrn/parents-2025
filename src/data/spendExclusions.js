@@ -1,5 +1,6 @@
 const spendExclusionPatterns = [
-	{
+	
+    {
 		reason: 'Technical investment allocation',
 		pattern: /^ני"ע-/,
 	},

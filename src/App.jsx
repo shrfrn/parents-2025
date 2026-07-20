@@ -67,21 +67,8 @@ function descriptionsAreSimilar(a, b) {
 	const right = normalizeDescription(b)
 
 	if (!left || !right) return false
-	if (left === right) return true
 
-	const shorter = left.length <= right.length ? left : right
-	const longer = left.length <= right.length ? right : left
-
-	// One description fully contains the other (e.g. ישראכרט vs ישראכרט בעמ)
-	if (shorter.length >= 3 && longer.includes(shorter)) return true
-
-	// Share a meaningful leading token (first word / merchant stem)
-	const leftToken = left.split(/[\s\-/,]+/)[0]
-	const rightToken = right.split(/[\s\-/,]+/)[0]
-
-	if (leftToken.length >= 4 && leftToken === rightToken) return true
-
-	return false
+	return left === right
 }
 
 function compareTransactions(a, b, sortKey, sortDir) {
@@ -118,13 +105,24 @@ function InclusionCheckbox({ checked, onChange, title }) {
 	)
 }
 
-function TransactionsTable({ transactions, excludedIds, onToggle, emptyMessage, dimExcluded = true, onDescriptionClick }) {
+function TransactionsTable({ transactions, excludedIds, onToggle, onToggleAll, emptyMessage, dimExcluded = true, onDescriptionClick }) {
 	const [sortKey, setSortKey] = useState('date')
 	const [sortDir, setSortDir] = useState('desc')
 
 	const sortedTransactions = useMemo(() => {
 		return [...transactions].sort((a, b) => compareTransactions(a, b, sortKey, sortDir))
 	}, [transactions, sortKey, sortDir])
+
+	const isAllIncluded = transactions.length > 0 && transactions.every(tx => !excludedIds.has(tx.id))
+
+	const includedTransactions = useMemo(() => {
+		if (!dimExcluded) return transactions
+		return transactions.filter(tx => !excludedIds.has(tx.id))
+	}, [transactions, excludedIds, dimExcluded])
+
+	const tableTotal = useMemo(() => {
+		return includedTransactions.reduce((sum, tx) => sum + tx.amount, 0)
+	}, [includedTransactions])
 
 	function handleSort(key) {
 		if (sortKey === key) {
@@ -136,6 +134,10 @@ function TransactionsTable({ transactions, excludedIds, onToggle, emptyMessage, 
 		setSortDir(key === 'amount' || key === 'date' ? 'desc' : 'asc')
 	}
 
+	function handleToggleAll() {
+		onToggleAll?.(transactions.map(tx => tx.id), isAllIncluded)
+	}
+
 	if (transactions.length === 0) {
 		return (
 			<div className="flex flex-col items-center justify-center h-full py-16 text-slate-400">
@@ -145,93 +147,118 @@ function TransactionsTable({ transactions, excludedIds, onToggle, emptyMessage, 
 	}
 
 	return (
-		<div className="h-full overflow-auto">
-			<table className="w-full text-sm">
-				<thead>
-					<tr className="border-b border-slate-200">
-						<th className="w-12 px-3 py-3 sticky top-0 z-10 bg-slate-50"></th>
-						{TABLE_COLUMNS.map(col => {
-							const isActive = sortKey === col.key
-							const SortIcon = sortDir === 'asc' ? ArrowUp : ArrowDown
+		<div className="h-full flex flex-col min-h-0">
+			<div className="flex-1 min-h-0 overflow-auto">
+				<table className="w-full text-sm">
+					<thead>
+						<tr className="border-b border-slate-200">
+							<th className="w-12 px-3 py-3 sticky top-0 z-10 bg-slate-50">
+								<InclusionCheckbox
+									checked={isAllIncluded}
+									onChange={handleToggleAll}
+									title={isAllIncluded ? 'Exclude all visible' : 'Include all visible'}
+								/>
+							</th>
+							{TABLE_COLUMNS.map(col => {
+								const isActive = sortKey === col.key
+								const SortIcon = sortDir === 'asc' ? ArrowUp : ArrowDown
+
+								return (
+									<th
+										key={col.key}
+										className={`px-3 py-3 font-semibold text-slate-600 select-none cursor-pointer hover:text-slate-900 sticky top-0 z-10 bg-slate-50 ${
+											col.align === 'right' ? 'text-right' : 'text-left'
+										}`}
+										onClick={() => handleSort(col.key)}
+									>
+										<span className={`inline-flex items-center gap-1.5 ${col.align === 'right' ? 'flex-row-reverse' : ''}`}>
+											{col.label}
+											{isActive
+												? <SortIcon className="w-3.5 h-3.5 text-indigo-500" />
+												: <span className="w-3.5 h-3.5" />
+											}
+										</span>
+									</th>
+								)
+							})}
+						</tr>
+					</thead>
+					<tbody>
+						{sortedTransactions.map(tx => {
+							const isExcluded = excludedIds.has(tx.id)
+							const showAsExcluded = dimExcluded && isExcluded
 
 							return (
-								<th
-									key={col.key}
-									className={`px-3 py-3 font-semibold text-slate-600 select-none cursor-pointer hover:text-slate-900 sticky top-0 z-10 bg-slate-50 ${
-										col.align === 'right' ? 'text-right' : 'text-left'
+								<tr
+									key={tx.id}
+									className={`border-b border-slate-100 transition-colors ${
+										showAsExcluded
+											? 'bg-slate-50 opacity-60'
+											: 'hover:bg-slate-50/80'
 									}`}
-									onClick={() => handleSort(col.key)}
 								>
-									<span className={`inline-flex items-center gap-1.5 ${col.align === 'right' ? 'flex-row-reverse' : ''}`}>
-										{col.label}
-										{isActive
-											? <SortIcon className="w-3.5 h-3.5 text-indigo-500" />
-											: <span className="w-3.5 h-3.5" />
-										}
-									</span>
-								</th>
+									<td className="px-3 py-2.5">
+										<InclusionCheckbox
+											checked={!isExcluded}
+											onChange={() => onToggle(tx.id)}
+											title={isExcluded ? 'Include in metrics' : 'Exclude from metrics'}
+										/>
+									</td>
+									<td className={`px-3 py-2.5 whitespace-nowrap ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-600'}`}>
+										{tx.date.toLocaleDateString('en-GB')}
+									</td>
+									<td className={`px-3 py-2.5 ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
+										{onDescriptionClick ? (
+											<button
+												type="button"
+												onClick={() => onDescriptionClick(tx)}
+												title="Find similar descriptions"
+												className={`text-left bg-transparent border-0 p-0 cursor-pointer hover:text-indigo-600 hover:underline ${
+													showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-800'
+												}`}
+											>
+												{tx.description}
+											</button>
+										) : (
+											tx.description
+										)}
+									</td>
+									<td className="px-3 py-2.5">
+										<span className="bg-slate-100 px-1.5 py-0.5 rounded text-xs text-slate-500">
+											{formatSourceLabel(tx.source)}
+										</span>
+									</td>
+									<td className={`px-3 py-2.5 text-right font-semibold whitespace-nowrap ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+										{formatCurrency(tx.amount)}
+									</td>
+								</tr>
 							)
 						})}
-					</tr>
-				</thead>
-				<tbody>
-					{sortedTransactions.map(tx => {
-						const isExcluded = excludedIds.has(tx.id)
-						const showAsExcluded = dimExcluded && isExcluded
+					</tbody>
+				</table>
+			</div>
 
-						return (
-							<tr
-								key={tx.id}
-								className={`border-b border-slate-100 transition-colors ${
-									showAsExcluded
-										? 'bg-slate-50 opacity-60'
-										: 'hover:bg-slate-50/80'
-								}`}
-							>
-								<td className="px-3 py-2.5">
-									<InclusionCheckbox
-										checked={!isExcluded}
-										onChange={() => onToggle(tx.id)}
-										title={isExcluded ? 'Include in metrics' : 'Exclude from metrics'}
-									/>
-								</td>
-								<td className={`px-3 py-2.5 whitespace-nowrap ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-600'}`}>
-									{tx.date.toLocaleDateString('en-GB')}
-								</td>
-								<td className={`px-3 py-2.5 ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
-									{onDescriptionClick ? (
-										<button
-											type="button"
-											onClick={() => onDescriptionClick(tx)}
-											title="Find similar descriptions"
-											className={`text-left bg-transparent border-0 p-0 cursor-pointer hover:text-indigo-600 hover:underline ${
-												showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-800'
-											}`}
-										>
-											{tx.description}
-										</button>
-									) : (
-										tx.description
-									)}
-								</td>
-								<td className="px-3 py-2.5">
-									<span className="bg-slate-100 px-1.5 py-0.5 rounded text-xs text-slate-500">
-										{formatSourceLabel(tx.source)}
-									</span>
-								</td>
-								<td className={`px-3 py-2.5 text-right font-semibold whitespace-nowrap ${showAsExcluded ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-									{formatCurrency(tx.amount)}
-								</td>
-							</tr>
-						)
-					})}
-				</tbody>
-			</table>
+			<div className="shrink-0 border-t border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center justify-between text-sm">
+				<span className="font-semibold text-slate-600">
+					Total
+					<span className="ml-2 font-normal text-slate-400">
+						({includedTransactions.length}
+						{dimExcluded && includedTransactions.length !== transactions.length
+							? ` of ${transactions.length}`
+							: ''}
+						{' '}
+						{includedTransactions.length === 1 ? 'transaction' : 'transactions'})
+					</span>
+				</span>
+				<span className="font-bold text-slate-900 whitespace-nowrap">
+					{formatCurrency(tableTotal)}
+				</span>
+			</div>
 		</div>
 	)
 }
 
-function Top10Card({ tx, isExcluded, onToggle, formatCurrency, formatSourceLabel }) {
+function Top10Card({ item, isExcluded, onToggle, formatCurrency, formatSourceLabel, onDescriptionClick }) {
   const [showTooltip, setShowTooltip] = useState(false)
   const [tooltipOpaque, setTooltipOpaque] = useState(false)
   const descriptionRef = useRef(null)
@@ -261,6 +288,16 @@ function Top10Card({ tx, isExcluded, onToggle, formatCurrency, formatSourceLabel
     clearTooltip()
   }
 
+  function handleDescriptionClick(e) {
+    e.stopPropagation()
+    clearTooltip()
+    onDescriptionClick?.(item)
+  }
+
+  const dateLabel = item.count > 1
+    ? `${item.count} payments`
+    : item.date.toLocaleDateString('en-GB')
+
   return (
     <div
       onMouseEnter={handleMouseEnter}
@@ -273,7 +310,7 @@ function Top10Card({ tx, isExcluded, onToggle, formatCurrency, formatSourceLabel
     >
       {showTooltip && (
         <div className={`absolute left-3 right-3 bottom-full mb-2 z-30 bg-slate-800 text-white text-xs py-2 px-3 rounded shadow-lg pointer-events-none transition-opacity duration-500 ease-out ${tooltipOpaque ? 'opacity-100' : 'opacity-0'}`}>
-          {tx.description}
+          {item.description}
         </div>
       )}
 
@@ -284,34 +321,88 @@ function Top10Card({ tx, isExcluded, onToggle, formatCurrency, formatSourceLabel
           checked={!isExcluded}
           onChange={onToggle}
         />
-        <div className={`w-6 h-6 rounded border-2 flex items-center justify-center transition-colors ${
+        <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${
           !isExcluded ? 'bg-indigo-500 border-indigo-500' : 'border-slate-300 bg-white peer-hover:border-indigo-400'
         }`}>
           {!isExcluded && (
-            <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+            <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
             </svg>
           )}
         </div>
       </label>
 
-      <span
+      <button
+        type="button"
         ref={descriptionRef}
-        className={`row-start-1 col-start-2 font-semibold truncate min-w-0 ${isExcluded ? 'text-slate-500 line-through' : 'text-slate-800'}`}
+        onClick={handleDescriptionClick}
+        title="Find similar descriptions"
+        className={`row-start-1 col-start-2 font-semibold truncate min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer hover:text-indigo-600 hover:underline ${isExcluded ? 'text-slate-500 line-through' : 'text-slate-800'}`}
       >
-        {tx.description}
-      </span>
+        {item.description}
+      </button>
 
       <span className={`row-start-1 col-start-3 font-bold whitespace-nowrap text-right ${isExcluded ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-        {formatCurrency(tx.amount)}
+        {formatCurrency(item.amount)}
       </span>
 
       <div className="row-start-2 col-start-2 col-span-2 flex items-center gap-2 text-xs text-slate-400 min-w-0">
-        <span className="bg-slate-100 px-1.5 py-0.5 rounded shrink-0">{formatSourceLabel(tx.source)}</span>
-        <span className="truncate">{tx.date.toLocaleDateString('en-GB')}</span>
+        <span className="bg-slate-100 px-1.5 py-0.5 rounded shrink-0">{formatSourceLabel(item.source)}</span>
+        <span className="truncate">{dateLabel}</span>
       </div>
     </div>
   )
+}
+
+function buildAbsoluteTop10(transactions) {
+	return [...transactions]
+		.sort((a, b) => b.amount - a.amount)
+		.slice(0, 10)
+		.map(tx => ({
+			id: tx.id,
+			description: tx.description,
+			amount: tx.amount,
+			source: tx.source,
+			date: tx.date,
+			ids: [tx.id],
+			count: 1,
+		}))
+}
+
+function buildUniqueTop10(transactions) {
+	const byDescription = new Map()
+
+	transactions.forEach(tx => {
+		const existing = byDescription.get(tx.description)
+
+		if (!existing) {
+			byDescription.set(tx.description, {
+				id: `unique:${tx.description}`,
+				description: tx.description,
+				amount: tx.amount,
+				source: tx.source,
+				date: tx.date,
+				timestamp: tx.timestamp,
+				ids: [tx.id],
+				count: 1,
+			})
+			return
+		}
+
+		existing.amount += tx.amount
+		existing.ids.push(tx.id)
+		existing.count += 1
+
+		if (tx.timestamp > existing.timestamp) {
+			existing.date = tx.date
+			existing.timestamp = tx.timestamp
+			existing.source = tx.source
+		}
+	})
+
+	return [...byDescription.values()]
+		.sort((a, b) => b.amount - a.amount)
+		.slice(0, 10)
 }
 
 export default function App() {
@@ -320,6 +411,7 @@ export default function App() {
   const [excludedIds, setExcludedIds] = useState(new Set())
   const [activeTab, setActiveTab] = useState('chart') // 'chart' | 'transactions' | 'excluded' | 'similar'
   const [similarQuery, setSimilarQuery] = useState(null)
+  const [top10Mode, setTop10Mode] = useState('absolute') // 'absolute' | 'unique'
 
   // 1. Data Consolidation & Double-Counting Prevention
   // Filter out CC bill duplicates and non-spend technical allocations.
@@ -365,11 +457,14 @@ export default function App() {
   const totalSpendNet = timeframeGrossTotal - excludedTotal
 
   // 4. Top 10 List Calculation
-  const top10Transactions = useMemo(() => {
-    return [...timeframeTransactions]
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 10)
-  }, [timeframeTransactions])
+  const top10Items = useMemo(() => {
+    if (top10Mode === 'unique') return buildUniqueTop10(timeframeTransactions)
+    return buildAbsoluteTop10(timeframeTransactions)
+  }, [timeframeTransactions, top10Mode])
+
+  function isTop10ItemIncluded(item) {
+    return item.ids.every(id => !excludedIds.has(id))
+  }
 
   // 5. Monthly Aggregates for Chart
   const chartData = useMemo(() => {
@@ -417,6 +512,20 @@ export default function App() {
     })
   }
 
+  function toggleExclusionMany(ids, currentlyAllIncluded) {
+    setExcludedIds(prev => {
+      const newSet = new Set(prev)
+
+      if (currentlyAllIncluded) {
+        ids.forEach(id => newSet.add(id))
+      } else {
+        ids.forEach(id => newSet.delete(id))
+      }
+
+      return newSet
+    })
+  }
+
   function selectMonthFromChart(monthIndex) {
     setSelectedMonth(prev => {
       if (prev !== 'ALL' && parseInt(prev) === monthIndex) return 'ALL'
@@ -442,20 +551,15 @@ export default function App() {
   }
 
   // Logic for the Select/Deselect All checkbox
-  const isAllIncluded = top10Transactions.length > 0 && top10Transactions.every(tx => !excludedIds.has(tx.id))
+  const isAllIncluded = top10Items.length > 0 && top10Items.every(isTop10ItemIncluded)
 
   const toggleAll = () => {
-    setExcludedIds(prev => {
-      const newSet = new Set(prev)
-      if (isAllIncluded) {
-        // If all are currently included, exclude all Top 10
-        top10Transactions.forEach(tx => newSet.add(tx.id))
-      } else {
-        // Otherwise, include all Top 10
-        top10Transactions.forEach(tx => newSet.delete(tx.id))
-      }
-      return newSet
-    })
+    const ids = top10Items.flatMap(item => item.ids)
+    toggleExclusionMany(ids, isAllIncluded)
+  }
+
+  function toggleTop10Item(item) {
+    toggleExclusionMany(item.ids, isTop10ItemIncluded(item))
   }
 
   return (
@@ -585,26 +689,48 @@ export default function App() {
                 Top 10 Expenditures
               </h3>
             </div>
-            <span className="text-xs font-medium text-slate-500 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
-              Interactive
-            </span>
+            <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium shadow-sm">
+              <button
+                type="button"
+                onClick={() => setTop10Mode('absolute')}
+                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                  top10Mode === 'absolute'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Absolute
+              </button>
+              <button
+                type="button"
+                onClick={() => setTop10Mode('unique')}
+                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                  top10Mode === 'unique'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Unique
+              </button>
+            </div>
           </div>
           
           <div className="p-4">
-            {top10Transactions.length === 0 ? (
+            {top10Items.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-slate-400">
                 <p>No transactions found.</p>
               </div>
             ) : (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3">
-                {top10Transactions.map(tx => (
+                {top10Items.map(item => (
                   <Top10Card
-                    key={tx.id}
-                    tx={tx}
-                    isExcluded={excludedIds.has(tx.id)}
-                    onToggle={() => toggleExclusion(tx.id)}
+                    key={item.id}
+                    item={item}
+                    isExcluded={!isTop10ItemIncluded(item)}
+                    onToggle={() => toggleTop10Item(item)}
                     formatCurrency={formatCurrency}
                     formatSourceLabel={formatSourceLabel}
+                    onDescriptionClick={searchSimilarDescriptions}
                   />
                 ))}
               </div>
@@ -689,7 +815,7 @@ export default function App() {
             )}
           </div>
 
-          {activeTab === 'chart' ? (
+          <div className={activeTab === 'chart' ? undefined : 'hidden'}>
             <div className={`flex flex-col p-6 ${TAB_BODY_HEIGHT_CLASS}`}>
               {/* Custom CSS Bar Chart */}
               <div className="flex-1 min-h-0 w-full flex flex-col pt-2 pl-12 pr-4 pb-2">
@@ -777,40 +903,56 @@ export default function App() {
                 </div>
               </div>
             </div>
-          ) : (
-            <div className={`p-2 md:p-4 ${TAB_BODY_HEIGHT_CLASS} flex flex-col`}>
-              {activeTab === 'similar' && similarQuery && (
-                <p className="px-3 pb-3 text-sm text-slate-500 shrink-0">
-                  Similar to <span className="font-semibold text-slate-700">“{similarQuery}”</span>
-                  <span className="text-slate-400"> · across all months</span>
-                </p>
-              )}
-              <div className="flex-1 min-h-0">
-                <TransactionsTable
-                  transactions={
-                    activeTab === 'excluded'
-                      ? excludedTransactions
-                      : activeTab === 'similar'
-                        ? similarTransactions
-                        : timeframeTransactions
-                  }
-                  excludedIds={excludedIds}
-                  onToggle={toggleExclusion}
-                  dimExcluded={activeTab !== 'excluded'}
-                  onDescriptionClick={searchSimilarDescriptions}
-                  emptyMessage={
-                    activeTab === 'excluded'
-                      ? 'No excluded transactions yet. Uncheck a row to exclude it from metrics.'
-                      : activeTab === 'similar'
-                        ? similarQuery
-                          ? 'No similar transactions found.'
-                          : 'Click a transaction description in All Transactions or Excluded to search for similar ones.'
-                        : 'No transactions found for this timeframe.'
-                  }
-                />
-              </div>
+          </div>
+
+          <div className={activeTab === 'chart' ? 'hidden' : `p-2 md:p-4 ${TAB_BODY_HEIGHT_CLASS} flex flex-col`}>
+            {similarQuery && (
+              <p className={`px-3 pb-3 text-sm text-slate-500 shrink-0 ${activeTab === 'similar' ? '' : 'hidden'}`}>
+                Similar to <span className="font-semibold text-slate-700">“{similarQuery}”</span>
+                <span className="text-slate-400"> · across all months</span>
+              </p>
+            )}
+
+            <div className={`flex-1 min-h-0 ${activeTab === 'transactions' ? '' : 'hidden'}`}>
+              <TransactionsTable
+                transactions={timeframeTransactions}
+                excludedIds={excludedIds}
+                onToggle={toggleExclusion}
+                onToggleAll={toggleExclusionMany}
+                dimExcluded={true}
+                onDescriptionClick={searchSimilarDescriptions}
+                emptyMessage="No transactions found for this timeframe."
+              />
             </div>
-          )}
+
+            <div className={`flex-1 min-h-0 ${activeTab === 'excluded' ? '' : 'hidden'}`}>
+              <TransactionsTable
+                transactions={excludedTransactions}
+                excludedIds={excludedIds}
+                onToggle={toggleExclusion}
+                onToggleAll={toggleExclusionMany}
+                dimExcluded={false}
+                onDescriptionClick={searchSimilarDescriptions}
+                emptyMessage="No excluded transactions yet. Uncheck a row to exclude it from metrics."
+              />
+            </div>
+
+            <div className={`flex-1 min-h-0 ${activeTab === 'similar' ? '' : 'hidden'}`}>
+              <TransactionsTable
+                transactions={similarTransactions}
+                excludedIds={excludedIds}
+                onToggle={toggleExclusion}
+                onToggleAll={toggleExclusionMany}
+                dimExcluded={true}
+                onDescriptionClick={searchSimilarDescriptions}
+                emptyMessage={
+                  similarQuery
+                    ? 'No similar transactions found.'
+                    : 'Click a transaction description in All Transactions or Excluded to search for similar ones.'
+                }
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>
