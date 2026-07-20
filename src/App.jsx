@@ -513,7 +513,7 @@ function AmountRangeTrack({ min, max, valueMin, valueMax, onMinChange, onMaxChan
 	}
 
 	return (
-		<div className="relative w-28 sm:w-40 h-6" onDoubleClick={handleDoubleClick} title="Double-click a thumb to reset">
+		<div className="relative w-20 sm:w-28 h-6" onDoubleClick={handleDoubleClick} title="Double-click a thumb to reset">
 			<div className="absolute top-1/2 left-0 right-0 h-1.5 -translate-y-1/2 rounded-full bg-slate-200" />
 			<div
 				className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-blue-500"
@@ -567,8 +567,8 @@ function AmountRangeSlider({ min, max, valueMin, valueMax, onChange }) {
 	}
 
 	return (
-		<div className="flex items-center gap-2 sm:gap-3 shrink-0">
-			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3.5rem] text-right">
+		<div className="flex items-center gap-1.5 shrink-0">
+			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3rem] text-right">
 				{formatCurrency(valueMin)}
 			</span>
 			<AmountRangeTrack
@@ -581,7 +581,7 @@ function AmountRangeSlider({ min, max, valueMin, valueMax, onChange }) {
 				onMinReset={handleMinReset}
 				onMaxReset={handleMaxReset}
 			/>
-			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3.5rem]">
+			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3rem]">
 				{formatCurrency(valueMax)}
 			</span>
 		</div>
@@ -1899,7 +1899,8 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex items-center gap-3 pb-2 shrink-0">
+            <div className="flex items-center gap-1.5 pb-2 shrink-0">
+              <div className="w-px h-5 bg-slate-200 mx-1" aria-hidden="true" />
               <select
                 value={selectedSource}
                 onChange={e => setSelectedSource(e.target.value)}
@@ -1918,6 +1919,7 @@ export default function App() {
                 valueMax={amountMax}
                 onChange={handleAmountRangeChange}
               />
+              <div className="w-px h-5 bg-slate-200 mx-1" aria-hidden="true" />
               <button
                 type="button"
                 onClick={downloadFilteredCsv}
