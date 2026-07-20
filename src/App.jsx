@@ -11,6 +11,9 @@ import {
   Search,
   ArrowUp,
   ArrowDown,
+  Download,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react'
 import { RAW_REAL_DATA } from './data/transactions.js'
 import { getSpendExclusion } from './data/spendExclusions.js'
@@ -33,6 +36,10 @@ const processedRealData = RAW_REAL_DATA.map((tx, idx) => {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const TAB_BODY_HEIGHT_CLASS = 'h-[360px]'
+const SECTION_EXPAND_MS = 640
+const SECTION_EXPAND_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const SECTION_EXPAND_INSET = 16
+const SECTION_EXPAND_RADIUS = 16
 
 const TABLE_COLUMNS = [
 	{ key: 'date', label: 'Date', align: 'left' },
@@ -43,6 +50,38 @@ const TABLE_COLUMNS = [
 
 function formatCurrency(val) {
 	return new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', maximumFractionDigits: 0 }).format(val)
+}
+
+function escapeCsvValue(value) {
+	const text = String(value ?? '')
+
+	if (!/[",\n\r]/.test(text)) return text
+
+	return `"${text.replace(/"/g, '""')}"`
+}
+
+function buildTransactionsCsv(transactions, excludedIds) {
+	const header = ['Date', 'Description', 'Source', 'Amount', 'Excluded']
+	const rows = transactions.map(tx => [
+		tx.date.toISOString().slice(0, 10),
+		tx.description,
+		tx.source,
+		tx.amount,
+		excludedIds.has(tx.id) ? 'yes' : 'no',
+	].map(escapeCsvValue).join(','))
+
+	return [header.join(','), ...rows].join('\n')
+}
+
+function downloadCsv(filename, csvText) {
+	const blob = new Blob([`\uFEFF${csvText}`], { type: 'text/csv;charset=utf-8;' })
+	const url = URL.createObjectURL(blob)
+	const link = document.createElement('a')
+
+	link.href = url
+	link.download = filename
+	link.click()
+	URL.revokeObjectURL(url)
 }
 
 function formatSourceLabel(source) {
@@ -83,6 +122,49 @@ function compareTransactions(a, b, sortKey, sortDir) {
 	return String(aVal).localeCompare(String(bVal), undefined, { sensitivity: 'base', numeric: true }) * dir
 }
 
+function buildSectionFloatStyle(rect, { animate }) {
+	const transition = animate
+		? ['top', 'left', 'width', 'height', 'border-radius']
+			.map(prop => `${prop} ${SECTION_EXPAND_MS}ms ${SECTION_EXPAND_EASING}`)
+			.join(', ')
+		: 'none'
+
+	return {
+		position: 'fixed',
+		top: rect.top,
+		left: rect.left,
+		width: rect.width,
+		height: rect.height,
+		zIndex: 60,
+		borderRadius: rect.borderRadius,
+		transition,
+	}
+}
+
+function getViewportRect() {
+	const inset = SECTION_EXPAND_INSET
+
+	return {
+		top: inset,
+		left: inset,
+		width: window.innerWidth - inset * 2,
+		height: window.innerHeight - inset * 2,
+		borderRadius: SECTION_EXPAND_RADIUS,
+	}
+}
+
+function getCollapsedFloatRect(element) {
+	const rect = element.getBoundingClientRect()
+
+	return {
+		top: rect.top,
+		left: rect.left,
+		width: rect.width,
+		height: rect.height,
+		borderRadius: SECTION_EXPAND_RADIUS,
+	}
+}
+
 function getAmountBounds(transactions) {
 	let min = Infinity
 	let max = -Infinity
@@ -97,6 +179,13 @@ function getAmountBounds(transactions) {
 
 function isInAmountRange(tx, min, max) {
 	return tx.amount >= min && tx.amount <= max
+}
+
+function matchesSectionFilters(tx, { amountMin, amountMax, selectedSource }) {
+	if (!isInAmountRange(tx, amountMin, amountMax)) return false
+	if (selectedSource !== 'ALL' && tx.source !== selectedSource) return false
+
+	return true
 }
 
 function AmountRangeTrack({ min, max, valueMin, valueMax, onMinChange, onMaxChange, onMinReset, onMaxReset }) {
@@ -169,7 +258,7 @@ function AmountRangeSlider({ min, max, valueMin, valueMax, onChange }) {
 	}
 
 	return (
-		<div className="flex items-center gap-2 sm:gap-3 pb-2 shrink-0">
+		<div className="flex items-center gap-2 sm:gap-3 shrink-0">
 			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3.5rem] text-right">
 				{formatCurrency(valueMin)}
 			</span>
@@ -519,6 +608,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('chart') // 'chart' | 'transactions' | 'excluded' | 'similar'
   const [similarQuery, setSimilarQuery] = useState(null)
   const [top10Mode, setTop10Mode] = useState('absolute') // 'absolute' | 'unique'
+  const [expandPhase, setExpandPhase] = useState('collapsed') // collapsed | animating-in | expanded | animating-out
+  const [floatStyle, setFloatStyle] = useState(null)
+  const sectionRef = useRef(null)
+  const placeholderRef = useRef(null)
+  const collapsedRectRef = useRef(null)
+  const expandTimeoutRef = useRef(null)
 
   // 1. Data Consolidation & Double-Counting Prevention
   // Filter out CC bill duplicates and non-spend technical allocations.
@@ -533,15 +628,24 @@ export default function App() {
 
   const [amountMin, setAmountMin] = useState(0)
   const [amountMax, setAmountMax] = useState(amountBounds.max)
+  const [selectedSource, setSelectedSource] = useState('ALL')
 
   function handleAmountRangeChange({ min, max }) {
     setAmountMin(min)
     setAmountMax(max)
   }
 
-  const amountFilteredTransactions = useMemo(() => {
-    return consolidatedTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
-  }, [consolidatedTransactions, amountMin, amountMax])
+  const sourceOptions = useMemo(() => {
+    const sources = new Set(consolidatedTransactions.map(tx => tx.source))
+
+    return [...sources].sort((a, b) => a.localeCompare(b))
+  }, [consolidatedTransactions])
+
+  const sectionFilter = { amountMin, amountMax, selectedSource }
+
+  const sectionFilteredTransactions = useMemo(() => {
+    return consolidatedTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
+  }, [consolidatedTransactions, amountMin, amountMax, selectedSource])
 
   // 2. Apply Timeframe Filter
   const timeframeTransactions = useMemo(() => {
@@ -550,16 +654,16 @@ export default function App() {
   }, [consolidatedTransactions, selectedMonth])
 
   const visibleTimeframeTransactions = useMemo(() => {
-    return timeframeTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
-  }, [timeframeTransactions, amountMin, amountMax])
+    return timeframeTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
+  }, [timeframeTransactions, amountMin, amountMax, selectedSource])
 
   const excludedTransactions = useMemo(() => {
     return consolidatedTransactions.filter(tx => excludedIds.has(tx.id))
   }, [consolidatedTransactions, excludedIds])
 
   const visibleExcludedTransactions = useMemo(() => {
-    return excludedTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
-  }, [excludedTransactions, amountMin, amountMax])
+    return excludedTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
+  }, [excludedTransactions, amountMin, amountMax, selectedSource])
 
   const similarTransactions = useMemo(() => {
     if (!similarQuery) return []
@@ -568,8 +672,8 @@ export default function App() {
   }, [consolidatedTransactions, similarQuery])
 
   const visibleSimilarTransactions = useMemo(() => {
-    return similarTransactions.filter(tx => isInAmountRange(tx, amountMin, amountMax))
-  }, [similarTransactions, amountMin, amountMax])
+    return similarTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
+  }, [similarTransactions, amountMin, amountMax, selectedSource])
 
   // 3. Metrics Calculation
   const annualTotalNet = useMemo(() =>
@@ -581,13 +685,12 @@ export default function App() {
   const averageMonthlySpend = annualTotalNet / 12
 
   const chartAverageMonthlySpend = useMemo(() => {
-    const total = amountFilteredTransactions
+    const total = sectionFilteredTransactions
       .filter(tx => !excludedIds.has(tx.id))
       .reduce((sum, tx) => sum + tx.amount, 0)
 
     return total / 12
-  }, [amountFilteredTransactions, excludedIds])
-
+  }, [sectionFilteredTransactions, excludedIds])
   const timeframeGrossTotal = useMemo(() =>
     timeframeTransactions.reduce((sum, tx) => sum + tx.amount, 0)
   , [timeframeTransactions])
@@ -618,14 +721,14 @@ export default function App() {
       total: 0
     }))
 
-    amountFilteredTransactions.forEach(tx => {
+    sectionFilteredTransactions.forEach(tx => {
       if (!excludedIds.has(tx.id)) {
         data[tx.month].total += tx.amount;
       }
     })
 
     return data
-  }, [amountFilteredTransactions, excludedIds])
+  }, [sectionFilteredTransactions, excludedIds])
 
   const chartScale = useMemo(() => {
     const values = chartData.map(d => d.total).concat(chartAverageMonthlySpend)
@@ -705,6 +808,78 @@ export default function App() {
   function toggleTop10Item(item) {
     toggleExclusionMany(item.ids, isTop10ItemIncluded(item))
   }
+
+  function downloadFilteredCsv() {
+    const csvText = buildTransactionsCsv(visibleTimeframeTransactions, excludedIds)
+    const monthPart = selectedMonth === 'ALL' ? 'full-year' : MONTHS[selectedMonth].toLowerCase()
+
+    downloadCsv(`transactions-2025-${monthPart}.csv`, csvText)
+  }
+
+  function clearExpandTimeout() {
+    clearTimeout(expandTimeoutRef.current)
+    expandTimeoutRef.current = null
+  }
+
+  function expandSection() {
+    const section = sectionRef.current
+    if (!section) return
+
+    const collapsedRect = getCollapsedFloatRect(section)
+    collapsedRectRef.current = collapsedRect
+    setFloatStyle(buildSectionFloatStyle(collapsedRect, { animate: false }))
+    setExpandPhase('animating-in')
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setFloatStyle(buildSectionFloatStyle(getViewportRect(), { animate: true }))
+        clearExpandTimeout()
+        expandTimeoutRef.current = setTimeout(() => setExpandPhase('expanded'), SECTION_EXPAND_MS)
+      })
+    })
+  }
+
+  function collapseSection() {
+    const placeholderRect = placeholderRef.current
+      ? getCollapsedFloatRect(placeholderRef.current)
+      : collapsedRectRef.current
+
+    if (!placeholderRect) {
+      setFloatStyle(null)
+      setExpandPhase('collapsed')
+      return
+    }
+
+    setExpandPhase('animating-out')
+    setFloatStyle(buildSectionFloatStyle(placeholderRect, { animate: true }))
+    clearExpandTimeout()
+    expandTimeoutRef.current = setTimeout(() => {
+      setFloatStyle(null)
+      setExpandPhase('collapsed')
+    }, SECTION_EXPAND_MS)
+  }
+
+  function toggleSectionExpanded() {
+    if (expandPhase === 'animating-in' || expandPhase === 'animating-out') return
+    if (expandPhase === 'expanded') collapseSection()
+    else expandSection()
+  }
+
+  useEffect(() => () => clearExpandTimeout(), [])
+
+  useEffect(() => {
+    if (expandPhase === 'collapsed') return
+
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [expandPhase])
+
+  const isSectionFloating = expandPhase !== 'collapsed'
+  const tabBodyHeightClass = isSectionFloating ? 'flex-1 min-h-0' : TAB_BODY_HEIGHT_CLASS
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 font-sans">
@@ -883,8 +1058,24 @@ export default function App() {
         </div>
 
         {/* Chart / Transactions tabs */}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col">
-          <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-100 px-4 pt-3">
+        {isSectionFloating && (
+          <div
+            ref={placeholderRef}
+            aria-hidden="true"
+            className="pointer-events-none invisible"
+            style={{ height: collapsedRectRef.current?.height }}
+          />
+        )}
+        <div
+          ref={sectionRef}
+          style={floatStyle || undefined}
+          className={
+            isSectionFloating
+              ? 'bg-white flex flex-col overflow-hidden rounded-2xl border border-slate-200 shadow-[0_25px_50px_-12px_rgba(15,23,42,0.35)]'
+              : 'bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col'
+          }
+        >
+          <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-100 px-4 pt-3 shrink-0">
             <div className="flex gap-1">
               <button
                 type="button"
@@ -947,17 +1138,50 @@ export default function App() {
               </button>
             </div>
 
-            <AmountRangeSlider
-              min={amountBounds.min}
-              max={amountBounds.max}
-              valueMin={amountMin}
-              valueMax={amountMax}
-              onChange={handleAmountRangeChange}
-            />
+            <div className="flex items-center gap-3 pb-2 shrink-0">
+              <select
+                value={selectedSource}
+                onChange={e => setSelectedSource(e.target.value)}
+                aria-label="Filter by source"
+                className="text-xs sm:text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none cursor-pointer hover:border-slate-300 focus:border-blue-400 focus:ring-1 focus:ring-blue-400"
+              >
+                <option value="ALL">All sources</option>
+                {sourceOptions.map(source => (
+                  <option key={source} value={source}>{formatSourceLabel(source)}</option>
+                ))}
+              </select>
+              <AmountRangeSlider
+                min={amountBounds.min}
+                max={amountBounds.max}
+                valueMin={amountMin}
+                valueMax={amountMax}
+                onChange={handleAmountRangeChange}
+              />
+              <button
+                type="button"
+                onClick={downloadFilteredCsv}
+                title="Download filtered transactions as CSV"
+                aria-label="Download filtered transactions as CSV"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={toggleSectionExpanded}
+                title={isSectionFloating ? 'Collapse section' : 'Expand section'}
+                aria-label={isSectionFloating ? 'Collapse section' : 'Expand section'}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+              >
+                {isSectionFloating
+                  ? <Minimize2 className="w-4 h-4" />
+                  : <Maximize2 className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
-          <div className={activeTab === 'chart' ? undefined : 'hidden'}>
-            <div className={`flex flex-col p-6 ${TAB_BODY_HEIGHT_CLASS}`}>
+          <div className={activeTab === 'chart' ? (isSectionFloating ? 'flex-1 min-h-0 flex flex-col' : undefined) : 'hidden'}>
+            <div className={`flex flex-col p-6 ${tabBodyHeightClass}`}>
               {/* Custom CSS Bar Chart */}
               <div className="flex-1 min-h-0 w-full flex flex-col pt-2 pl-12 pr-4 pb-2">
                 <div className="flex items-center justify-end gap-4 text-xs font-medium mb-2 shrink-0">
@@ -1054,7 +1278,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className={activeTab === 'chart' ? 'hidden' : `p-2 md:p-4 ${TAB_BODY_HEIGHT_CLASS} flex flex-col`}>
+          <div className={activeTab === 'chart' ? 'hidden' : `p-2 md:p-4 ${tabBodyHeightClass} flex flex-col`}>
             {similarQuery && (
               <p className={`px-3 pb-3 text-sm text-slate-500 shrink-0 ${activeTab === 'similar' ? '' : 'hidden'}`}>
                 Similar to <span className="font-semibold text-slate-700">“{similarQuery}”</span>
