@@ -989,6 +989,11 @@ export default function App() {
     }, SECTION_EXPAND_MS)
   }
 
+  function dismissExpandedSection() {
+    if (expandPhase === 'collapsed' || expandPhase === 'animating-out') return
+    collapseSection()
+  }
+
   function toggleSectionExpanded() {
     if (expandPhase === 'animating-in' || expandPhase === 'animating-out') return
     if (expandPhase === 'expanded') collapseSection()
@@ -1006,6 +1011,19 @@ export default function App() {
     return () => {
       document.body.style.overflow = previousOverflow
     }
+  }, [expandPhase])
+
+  useEffect(() => {
+    if (expandPhase === 'collapsed' || expandPhase === 'animating-out') return
+
+    function handleKeyDown(event) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      dismissExpandedSection()
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
   }, [expandPhase])
 
   const isSectionFloating = expandPhase !== 'collapsed'
@@ -1196,6 +1214,13 @@ export default function App() {
         </div>
 
         {/* Chart / Transactions tabs */}
+        {isSectionFloating && (
+          <div
+            className="fixed inset-0 z-[55] bg-slate-900/25"
+            onClick={dismissExpandedSection}
+            aria-hidden="true"
+          />
+        )}
         {isSectionFloating && (
           <div
             ref={placeholderRef}
