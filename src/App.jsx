@@ -496,6 +496,83 @@ function matchesSectionFilters(tx, { amountMin, amountMax, selectedSource }) {
 	return true
 }
 
+function parseAmountInput(text) {
+	const cleaned = String(text).replace(/[^\d.-]/g, '')
+	if (!cleaned) return null
+
+	const num = Number(cleaned)
+
+	return Number.isFinite(num) ? num : null
+}
+
+function EditableAmountLabel({ value, onCommit, align = 'left', title }) {
+	const [editing, setEditing] = useState(false)
+	const [draft, setDraft] = useState('')
+	const inputRef = useRef(null)
+	const alignClass = align === 'right' ? 'text-right' : 'text-left'
+
+	function startEditing() {
+		setDraft(String(Math.round(value)))
+		setEditing(true)
+	}
+
+	function cancelEditing() {
+		setEditing(false)
+	}
+
+	function commitEditing() {
+		setEditing(false)
+
+		const parsed = parseAmountInput(draft)
+		if (parsed == null) return
+
+		onCommit(parsed)
+	}
+
+	function handleKeyDown(event) {
+		if (event.key === 'Enter') {
+			event.preventDefault()
+			commitEditing()
+		}
+
+		if (event.key === 'Escape') cancelEditing()
+	}
+
+	useEffect(() => {
+		if (!editing) return
+
+		inputRef.current?.focus()
+		inputRef.current?.select()
+	}, [editing])
+
+	if (editing) {
+		return (
+			<input
+				ref={inputRef}
+				type="text"
+				inputMode="numeric"
+				value={draft}
+				onChange={event => setDraft(event.target.value)}
+				onBlur={commitEditing}
+				onKeyDown={handleKeyDown}
+				aria-label={title}
+				className={`text-[10px] sm:text-xs font-medium text-slate-700 tabular-nums whitespace-nowrap w-[5.5rem] bg-white border border-blue-400 rounded px-1 py-0 outline-none focus:ring-1 focus:ring-blue-400 ${alignClass}`}
+			/>
+		)
+	}
+
+	return (
+		<button
+			type="button"
+			onClick={startEditing}
+			title={title}
+			className={`text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3rem] ${alignClass} hover:text-blue-600 hover:underline cursor-text bg-transparent border-0 p-0`}
+		>
+			{formatCurrency(value)}
+		</button>
+	)
+}
+
 function AmountRangeTrack({ min, max, valueMin, valueMax, onMinChange, onMaxChange, onMinReset, onMaxReset }) {
 	const span = max - min || 1
 	const leftPct = ((valueMin - min) / span) * 100
@@ -565,11 +642,24 @@ function AmountRangeSlider({ min, max, valueMin, valueMax, onChange }) {
 		onChange({ min: valueMin, max: Math.max(max, valueMin) })
 	}
 
+	function handleMinCommit(next) {
+		const clamped = Math.min(Math.max(Math.round(next), min), valueMax)
+		onChange({ min: clamped, max: valueMax })
+	}
+
+	function handleMaxCommit(next) {
+		const clamped = Math.max(Math.min(Math.round(next), max), valueMin)
+		onChange({ min: valueMin, max: clamped })
+	}
+
 	return (
 		<div className="flex items-center gap-1.5 shrink-0">
-			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3rem] text-right">
-				{formatCurrency(valueMin)}
-			</span>
+			<EditableAmountLabel
+				value={valueMin}
+				onCommit={handleMinCommit}
+				align="right"
+				title="Click to set minimum amount"
+			/>
 			<AmountRangeTrack
 				min={min}
 				max={max}
@@ -580,9 +670,12 @@ function AmountRangeSlider({ min, max, valueMin, valueMax, onChange }) {
 				onMinReset={handleMinReset}
 				onMaxReset={handleMaxReset}
 			/>
-			<span className="text-[10px] sm:text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap min-w-[3rem]">
-				{formatCurrency(valueMax)}
-			</span>
+			<EditableAmountLabel
+				value={valueMax}
+				onCommit={handleMaxCommit}
+				align="left"
+				title="Click to set maximum amount"
+			/>
 		</div>
 	)
 }
