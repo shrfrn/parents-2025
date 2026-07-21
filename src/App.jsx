@@ -369,14 +369,13 @@ function escapeCsvValue(value) {
 	return `"${text.replace(/"/g, '""')}"`
 }
 
-function buildTransactionsCsv(transactions, excludedIds) {
-	const header = ['Date', 'Description', 'Source', 'Amount', 'Excluded']
+function buildTransactionsCsv(transactions) {
+	const header = ['Date', 'Description', 'Source', 'Amount']
 	const rows = transactions.map(tx => [
 		tx.date.toISOString().slice(0, 10),
 		tx.description,
 		tx.source,
 		tx.amount,
-		excludedIds.has(tx.id) ? 'yes' : 'no',
 	].map(escapeCsvValue).join(','))
 
 	return [header.join(','), ...rows].join('\n')
@@ -1478,7 +1477,8 @@ export default function App() {
   }
 
   function downloadFilteredCsv() {
-    const csvText = buildTransactionsCsv(visibleTimeframeTransactions, excludedIds)
+    const includedTransactions = visibleTimeframeTransactions.filter(tx => !excludedIds.has(tx.id))
+    const csvText = buildTransactionsCsv(includedTransactions)
     const monthPart = selectedMonth === 'ALL' ? 'full-year' : MONTHS[selectedMonth].toLowerCase()
 
     downloadCsv(`transactions-2025-${monthPart}.csv`, csvText)
