@@ -58,6 +58,7 @@ const DEFAULT_SETTINGS = {
 	amountMin: 0,
 	amountMax: null,
 	selectedSource: 'ALL',
+	descriptionFilter: '',
 	tableSort: {
 		transactions: { ...DEFAULT_TABLE_SORT },
 		excluded: { ...DEFAULT_TABLE_SORT },
@@ -70,6 +71,7 @@ const DEFAULT_PRESET_SETTINGS = {
 	amountMin: 0,
 	amountMax: null,
 	selectedSource: 'ALL',
+	descriptionFilter: '',
 	top10Mode: 'absolute',
 	activeTab: 'chart',
 	sectionExpanded: false,
@@ -148,6 +150,9 @@ function normalizePresetSettings(settings = {}) {
 	return {
 		...DEFAULT_PRESET_SETTINGS,
 		...settings,
+		descriptionFilter: typeof settings.descriptionFilter === 'string'
+			? settings.descriptionFilter
+			: '',
 		sectionExpanded: Boolean(settings.sectionExpanded),
 	}
 }
@@ -167,6 +172,7 @@ const QUERY_PARAM_KEYS = [
 	'min',
 	'max',
 	'source',
+	'desc',
 	'top10',
 	'tab',
 	'expanded',
@@ -224,6 +230,8 @@ function parseQuerySettings(search = window.location.search) {
 		const source = params.get('source')
 		if (source) settings.selectedSource = source
 	}
+
+	if (params.has('desc')) settings.descriptionFilter = params.get('desc') || ''
 
 	if (params.has('top10')) {
 		const top10Mode = params.get('top10')
@@ -283,6 +291,9 @@ function buildQueryString(settings, amountBounds) {
 
 	if (settings.selectedSource !== defaults.selectedSource)
 		params.set('source', settings.selectedSource)
+
+	if (settings.descriptionFilter)
+		params.set('desc', settings.descriptionFilter)
 
 	if (settings.top10Mode !== defaults.top10Mode)
 		params.set('top10', settings.top10Mode)
@@ -489,9 +500,12 @@ function isInAmountRange(tx, min, max) {
 	return tx.amount >= min && tx.amount <= max
 }
 
-function matchesSectionFilters(tx, { amountMin, amountMax, selectedSource }) {
+function matchesSectionFilters(tx, { amountMin, amountMax, selectedSource, descriptionFilter }) {
 	if (!isInAmountRange(tx, amountMin, amountMax)) return false
 	if (selectedSource !== 'ALL' && tx.source !== selectedSource) return false
+
+	const needle = descriptionFilter?.trim().toLowerCase()
+	if (needle && !tx.description.toLowerCase().includes(needle)) return false
 
 	return true
 }
@@ -1054,6 +1068,7 @@ export default function App() {
   })
 
   const [selectedSource, setSelectedSource] = useState(initialSettings.selectedSource)
+  const [descriptionFilter, setDescriptionFilter] = useState(initialSettings.descriptionFilter || '')
   const [presets, setPresets] = useState(() => loadPresets())
   const [selectedPresetId, setSelectedPresetId] = useState('')
   const [shareToastVisible, setShareToastVisible] = useState(false)
@@ -1083,6 +1098,7 @@ export default function App() {
       amountMin,
       amountMax,
       selectedSource,
+      descriptionFilter,
       top10Mode,
       activeTab,
       sectionExpanded,
@@ -1122,6 +1138,7 @@ export default function App() {
       if (settings.amountMax != null) setAmountMax(clampAmount(settings.amountMax, amountBounds.max))
     }
     if (settings.selectedSource != null) setSelectedSource(settings.selectedSource)
+    if ('descriptionFilter' in settings) setDescriptionFilter(settings.descriptionFilter || '')
     if (settings.top10Mode != null) setTop10Mode(settings.top10Mode)
     if (settings.activeTab != null) setActiveTab(settings.activeTab)
     if ('similarQuery' in settings) setSimilarQuery(settings.similarQuery)
@@ -1156,6 +1173,7 @@ export default function App() {
       amountMin,
       amountMax,
       selectedSource,
+      descriptionFilter,
       top10Mode,
       activeTab,
       sectionExpanded,
@@ -1181,6 +1199,7 @@ export default function App() {
       amountMin: typeof next.amountMin === 'number' ? next.amountMin : amountBounds.min,
       amountMax: typeof next.amountMax === 'number' ? next.amountMax : amountBounds.max,
       selectedSource: next.selectedSource,
+      descriptionFilter: next.descriptionFilter,
       top10Mode: next.top10Mode,
       activeTab: next.activeTab,
       sectionExpanded: next.sectionExpanded,
@@ -1267,6 +1286,7 @@ export default function App() {
     setAmountMin(nextAmountMin)
     setAmountMax(amountBounds.max)
     setSelectedSource(defaults.selectedSource)
+    setDescriptionFilter(defaults.descriptionFilter)
     setSelectedPresetId('')
     applySectionExpanded(false)
   }
@@ -1281,6 +1301,7 @@ export default function App() {
       amountMin,
       amountMax,
       selectedSource,
+      descriptionFilter,
       tableSort,
     })
   }, [
@@ -1292,6 +1313,7 @@ export default function App() {
     amountMin,
     amountMax,
     selectedSource,
+    descriptionFilter,
     tableSort,
   ])
 
@@ -1307,6 +1329,7 @@ export default function App() {
       amountMin,
       amountMax,
       selectedSource,
+      descriptionFilter,
       top10Mode,
       activeTab,
       sectionExpanded,
@@ -1321,6 +1344,7 @@ export default function App() {
     amountMin,
     amountMax,
     selectedSource,
+    descriptionFilter,
     top10Mode,
     activeTab,
     expandPhase,
@@ -1340,6 +1364,9 @@ export default function App() {
         amountMin: fromQuery?.amountMin ?? defaults.amountMin,
         amountMax: fromQuery?.amountMax ?? amountBounds.max,
         selectedSource: fromQuery?.selectedSource ?? defaults.selectedSource,
+        descriptionFilter: fromQuery && 'descriptionFilter' in fromQuery
+          ? fromQuery.descriptionFilter
+          : defaults.descriptionFilter,
         top10Mode: fromQuery?.top10Mode ?? defaults.top10Mode,
         activeTab: fromQuery?.activeTab ?? defaults.activeTab,
         similarQuery: fromQuery && 'similarQuery' in fromQuery
@@ -1390,11 +1417,11 @@ export default function App() {
     setSelectedSource('ALL')
   }, [selectedSource, sourceOptions])
 
-  const sectionFilter = { amountMin, amountMax, selectedSource }
+  const sectionFilter = { amountMin, amountMax, selectedSource, descriptionFilter }
 
   const sectionFilteredTransactions = useMemo(() => {
     return consolidatedTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
-  }, [consolidatedTransactions, amountMin, amountMax, selectedSource])
+  }, [consolidatedTransactions, amountMin, amountMax, selectedSource, descriptionFilter])
 
   // 2. Apply Timeframe Filter
   const timeframeTransactions = useMemo(() => {
@@ -1404,7 +1431,7 @@ export default function App() {
 
   const visibleTimeframeTransactions = useMemo(() => {
     return timeframeTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
-  }, [timeframeTransactions, amountMin, amountMax, selectedSource])
+  }, [timeframeTransactions, amountMin, amountMax, selectedSource, descriptionFilter])
 
   const excludedTransactions = useMemo(() => {
     return consolidatedTransactions.filter(tx => excludedIds.has(tx.id))
@@ -1412,7 +1439,7 @@ export default function App() {
 
   const visibleExcludedTransactions = useMemo(() => {
     return excludedTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
-  }, [excludedTransactions, amountMin, amountMax, selectedSource])
+  }, [excludedTransactions, amountMin, amountMax, selectedSource, descriptionFilter])
 
   const similarTransactions = useMemo(() => {
     if (!similarQuery) return []
@@ -1422,7 +1449,7 @@ export default function App() {
 
   const visibleSimilarTransactions = useMemo(() => {
     return similarTransactions.filter(tx => matchesSectionFilters(tx, sectionFilter))
-  }, [similarTransactions, amountMin, amountMax, selectedSource])
+  }, [similarTransactions, amountMin, amountMax, selectedSource, descriptionFilter])
 
   // 3. Metrics Calculation
   const annualTotalNet = useMemo(() =>
@@ -1569,12 +1596,21 @@ export default function App() {
     toggleExclusionMany(item.ids, isTop10ItemIncluded(item))
   }
 
-  function downloadFilteredCsv() {
-    const includedTransactions = visibleTimeframeTransactions.filter(tx => !excludedIds.has(tx.id))
-    const csvText = buildTransactionsCsv(includedTransactions)
-    const monthPart = selectedMonth === 'ALL' ? 'full-year' : MONTHS[selectedMonth].toLowerCase()
+  function getCsvTransactionsForActiveTab() {
+    if (activeTab === 'excluded') return visibleExcludedTransactions
+    if (activeTab === 'similar')
+      return visibleSimilarTransactions.filter(tx => !excludedIds.has(tx.id))
 
-    downloadCsv(`transactions-2025-${monthPart}.csv`, csvText)
+    return visibleTimeframeTransactions.filter(tx => !excludedIds.has(tx.id))
+  }
+
+  function downloadFilteredCsv() {
+    const transactions = getCsvTransactionsForActiveTab()
+    const csvText = buildTransactionsCsv(transactions)
+    const monthPart = selectedMonth === 'ALL' ? 'full-year' : MONTHS[selectedMonth].toLowerCase()
+    const tabPart = activeTab === 'chart' ? 'transactions' : activeTab
+
+    downloadCsv(`${tabPart}-2025-${monthPart}.csv`, csvText)
   }
 
   function clearExpandTimeout() {
@@ -1994,6 +2030,14 @@ export default function App() {
 
             <div className="flex items-center gap-1.5 pb-2 shrink-0">
               <div className="w-px h-5 bg-slate-200 mx-1" aria-hidden="true" />
+              <input
+                type="search"
+                value={descriptionFilter}
+                onChange={e => setDescriptionFilter(e.target.value)}
+                placeholder="Filter description…"
+                aria-label="Filter by description"
+                className="w-28 sm:w-40 text-xs sm:text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none hover:border-slate-300 focus:border-blue-400 focus:ring-1 focus:ring-blue-400"
+              />
               <select
                 value={selectedSource}
                 onChange={e => setSelectedSource(e.target.value)}
