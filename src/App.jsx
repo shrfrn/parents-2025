@@ -1965,12 +1965,12 @@ export default function App() {
               : 'bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col'
           }
         >
-          <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-100 px-4 pt-3 shrink-0">
-            <div className="flex gap-1">
+          <div className="flex items-center justify-between gap-2 flex-nowrap border-b border-slate-100 px-3 pt-2 shrink-0">
+            <div className="flex gap-0.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setActiveTab('chart')}
-                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'chart'
                     ? 'border-blue-500 text-blue-600'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1982,7 +1982,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('transactions')}
-                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'transactions'
                     ? 'border-blue-500 text-blue-600'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1997,7 +1997,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('excluded')}
-                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'excluded'
                     ? 'border-blue-500 text-blue-600'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -2012,7 +2012,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('similar')}
-                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'similar'
                     ? 'border-blue-500 text-blue-600'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -2028,21 +2028,21 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 pb-2 shrink-0">
-              <div className="w-px h-5 bg-slate-200 mx-1" aria-hidden="true" />
+            <div className="flex items-center gap-1.5 pb-1.5 shrink-0">
+              <div className="w-px h-5 bg-slate-200 mx-0.5" aria-hidden="true" />
               <input
                 type="search"
                 value={descriptionFilter}
                 onChange={e => setDescriptionFilter(e.target.value)}
-                placeholder="Filter description…"
+                placeholder="Description…"
                 aria-label="Filter by description"
-                className="w-28 sm:w-40 text-xs sm:text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none hover:border-slate-300 focus:border-blue-400 focus:ring-1 focus:ring-blue-400"
+                className="w-20 sm:w-28 text-xs sm:text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 outline-none hover:border-slate-300 focus:border-blue-400 focus:ring-1 focus:ring-blue-400"
               />
               <select
                 value={selectedSource}
                 onChange={e => setSelectedSource(e.target.value)}
                 aria-label="Filter by source"
-                className="text-xs sm:text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none cursor-pointer hover:border-slate-300 focus:border-blue-400 focus:ring-1 focus:ring-blue-400"
+                className="text-xs sm:text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 outline-none cursor-pointer hover:border-slate-300 focus:border-blue-400 focus:ring-1 focus:ring-blue-400"
               >
                 <option value="ALL">All sources</option>
                 {sourceOptions.map(source => (
